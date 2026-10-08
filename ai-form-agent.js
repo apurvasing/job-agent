@@ -79,7 +79,15 @@ async function chooseSuggestion(page,locator,query,data,client,charge){
  await page.waitForTimeout(300);
  const value=await locator.inputValue().catch(()=>'');
  const invalid=await locator.getAttribute('aria-invalid');
- return {status:clicked&&value&&invalid!=='true'?'SELECTED_TENTATIVE':'UNVERIFIED',choice,value,invalid};
+ const visibleError=await locator.evaluate(e=>{
+  let p=e;
+  for(let i=0;i<3&&p;i++,p=p.parentElement){
+   const t=p.innerText||'';
+   if(t.length<300&&/select an option from the list/i.test(t))return true;
+  }
+  return false;
+ });
+ return {status:clicked&&value===choice&&invalid!=='true'&&!visibleError?'SELECTED_LOCALLY':'UNVERIFIED',choice,invalid,visibleError};
 }
 
 const SYSTEM=`You operate an existing job application form using only a constrained browser action API.
@@ -215,7 +223,7 @@ async function main(){
     if(/^search /i.test(target.placeholder)){
      const result=await chooseSuggestion(page,locator,decision.value,data,client,charge);
      console.log('Dropdown:',target.placeholder,result.status);
-     if(result.status!=='SELECTED_TENTATIVE'){console.log('STOP: dropdown needs manual review:',JSON.stringify(result).slice(0,400));break}
+     if(result.status!=='SELECTED_LOCALLY'){console.log('STOP: dropdown needs manual review:',JSON.stringify(result).slice(0,400));break}
      attempted.add(target.placeholder+'|'+target.label+'|'+target.id);
      continue;
     }
