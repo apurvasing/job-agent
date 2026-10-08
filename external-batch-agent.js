@@ -45,10 +45,12 @@ async function main(){
   const actions=Array.isArray(plan.actions)?plan.actions:[];
   const filled=[];
   const dryRun=!process.argv.includes('--fill');
-  if(!dryRun)throw Error('Fill mode temporarily disabled until dropdown and date handlers are verified; use preview only');
+  if(!dryRun && fields.some(f=>f.error))throw Error('Existing form errors; refusing automatic filling');
   for(const a of actions){
    const f=fields.find(x=>x.id===a.id);
    if(!f||f.filled||f.error||a.confidence!=='high'||typeof a.value!=='string'||!a.value.trim())continue;
+   // Until record and autocomplete handlers are verified, write only unambiguous contact fields.
+   if(![1,2,3,4,5].includes(f.id)){unresolved.push({id:a.id,reason:'Requires record-aware or specialized handler'});continue}
    if(f.type==='file'||f.type==='hidden'||f.type==='checkbox'||f.type==='radio'||f.options.length||/search |select |date/i.test(f.placeholder)||/location|city|state|country/i.test(f.placeholder+' '+f.label)){unresolved.push({id:a.id,reason:'Requires verified selection'});continue}
    let value=a.value;
    if(/phone|mobile/i.test(f.placeholder+' '+f.label)){
@@ -61,6 +63,8 @@ async function main(){
     const loc=page.locator(schema).filter({visible:true}).nth(f.id);
     await loc.fill(value,{timeout:5000});
     if(await loc.inputValue()!==value){unresolved.push({id:a.id,reason:'Value not retained'});continue}
+    await loc.blur();
+    if(await loc.getAttribute('aria-invalid')==='true'){unresolved.push({id:a.id,reason:'Validation rejected field'});continue}
    }
    filled.push({id:f.id,section:f.section,field:f.placeholder||f.label});
   }
@@ -68,7 +72,7 @@ async function main(){
   const unresolvedWithTypes=unresolved.map(u=>({...u,kind:fields.find(f=>f.id===u.id)?.kind||'unknown'}));
   const errors=await page.evaluate(()=>[...document.querySelectorAll('input,textarea,select')].filter(e=>e.getClientRects().length).map((e,i)=>({id:i,invalid:e.getAttribute('aria-invalid')==='true'})).filter(x=>x.invalid));
   console.log(JSON.stringify({mode:dryRun?'PREVIEW':'FILL',fieldCount:fields.length,fields:fieldReport,planned:actions.length,filled,unresolved:unresolvedWithTypes,errors,estimatedTokens:response.usage?.total_tokens||0},null,2));
-  console.log('STOPPED BEFORE SUBMISSION; dropdowns and repeated records require verified follow-up.');
+  console.log('STOPPED BEFORE SUBMISSION; only contact text fields may be filled; dropdowns and repeated records require verified follow-up.');
  }finally{await browser.close().catch(()=>{})}
 }
 main().catch(e=>{console.error('STOPPED:',e.message);process.exitCode=1});
