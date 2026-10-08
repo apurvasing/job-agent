@@ -84,39 +84,57 @@ async function main(){
     console.log('STOPPED BEFORE SUBMISSION; no option clicked');
     return;
   }
-  // Location recovery is explicit and isolated from the general form guard.
-  // Use short queries because Kula rejects comma-separated free text.
+  // Kula location recovery: select only verified, unique city matches.
   if(process.argv.includes('--recover-locations')){
-    const targets=[
-      {name:'profile.education[0].location',query:'Kolkata'},
-      {name:'profile.experience[0].location',query:'[REDACTED_CITY]'}
+    const cases=[
+      {name:'profile.education[0].location',queries:['Kolkata'],city:'Kolkata',expected:'Kolkata, West Bengal, India'},
+      {name:'profile.experience[0].location',queries:['Gurgaon','[REDACTED_CITY]'],city:'[REDACTED_CITY]'}
     ];
     const results=[];
-    for(const item of targets){
+    for(const item of cases){
       const loc=page.locator('input[name="'+item.name+'"]');
-      if(await loc.count()!==1){results.push({field:item.name,status:'SKIPPED',reason:'Field identity mismatch'});continue}
-      const old=await loc.inputValue();
-      const options=[];
-      try{
-        await loc.fill(item.query,{timeout:5000});
-        for(let i=0;i<32;i++){
-          await page.waitForTimeout(300);
-          const list=await page.evaluate(()=>{
-            const dialogs=[...document.querySelectorAll('section.chakra-popover__content[role="dialog"]')].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden');
-            return dialogs.flatMap(d=>[...d.querySelectorAll('div[data-active],div.css-1pqveun')].filter(e=>e.getClientRects().length).map(e=>e.innerText.trim())).filter(Boolean);
+      if(await loc.count()!==1){results.push({field:item.name,status:'UNRESOLVED',reason:'Field not unique'});continue}
+      const previous=await loc.inputValue();
+      let found=null,observed=[];
+      for(const query of item.queries){
+        await loc.fill(query,{timeout:5000});
+        let suggestions=[];
+        for(let tick=0;tick<40;tick++){
+          await page.waitForTimeout(350);
+          const snap=await page.evaluate(()=>{
+            const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
+            const popups=[...document.querySelectorAll('section.chakra-popover__content[role="dialog"]')].filter(visible);
+            return popups.map(d=>({
+              items:[...d.querySelectorAll('div[data-active],div.css-1pqveun')].filter(visible).map(e=>e.innerText.trim()).filter(Boolean),
+              text:(d.innerText||'').trim()
+            }));
           });
-          if(list.length){options.push(...list);break}
+          suggestions=snap.flatMap(x=>x.items);
+          if(suggestions.length||snap.some(x=>/no options found|no options available/i.test(x.text)))break;
         }
-        // Only an unambiguous, exact city name or city-leading result may be chosen.
-        const city=item.query.toLowerCase();
-        const candidate=options.map((value,i)=>({value,i})).filter(o=>o.value.toLowerCase()===city);
-        if(candidate.length!==1){results.push({field:item.name,status:'UNRESOLVED',previousValue:old,query:item.query,options:options.slice(0,12)});continue}
-        const itemNode=page.locator('section.chakra-popover__content[role="dialog"]:visible div[data-active],section.chakra-popover__content[role="dialog"]:visible div.css-1pqveun').filter({visible:true}).filter({hasText:candidate[0].value});
-        if(await itemNode.count()!==1){results.push({field:item.name,status:'UNRESOLVED',reason:'Option locator ambiguous',options:options.slice(0,12)});continue}
-        await itemNode.click({timeout:3500});
-        await page.waitForTimeout(250);
-        results.push({field:item.name,status:await loc.getAttribute('aria-invalid')==='true'?'INVALID_AFTER_SELECTION':'SELECTED',value:await loc.inputValue()});
-      }catch(e){results.push({field:item.name,status:'ERROR',reason:e.message.slice(0,160)})}
+        observed.push({query,options:suggestions.slice(0,12)});
+        const candidates=suggestions.filter(v=>{
+          if(item.expected)return v.toLowerCase()===item.expected.toLowerCase();
+          return /^(gurugram|gurgaon)(,|$)/i.test(v)&&/india/i.test(v);
+        });
+        if(candidates.length===1){found=candidates[0];break}
+      }
+      if(!found){
+        // Restore prior text; existing validation errors may still need correction.
+        await loc.fill(previous,{timeout:5000});
+        results.push({field:item.name,status:'UNRESOLVED',observed,restored:await loc.inputValue()===previous});
+        continue;
+      }
+      const selection=page.locator('section.chakra-popover__content[role="dialog"]:visible div[data-active],section.chakra-popover__content[role="dialog"]:visible div.css-1pqveun').filter({visible:true}).filter({hasText:found});
+      if(await selection.count()!==1){
+        await loc.fill(previous,{timeout:5000});
+        results.push({field:item.name,status:'UNRESOLVED',reason:'Result locator not unique',candidate:found,observed});
+        continue;
+      }
+      await selection.click({timeout:4000});
+      await page.waitForTimeout(250);
+      const retained=await loc.inputValue(),invalid=await loc.getAttribute('aria-invalid');
+      results.push({field:item.name,status:retained===found&&invalid!=='true'?'SELECTED':'REQUIRES_REVIEW',value:retained,invalid,observed});
     }
     console.log(JSON.stringify({mode:'LOCATION_RECOVERY',results},null,2));
     console.log('STOPPED BEFORE SUBMISSION');
