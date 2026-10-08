@@ -162,6 +162,50 @@ async function main(){
     console.log('STOPPED BEFORE SUBMISSION; inspection only, no controls clicked.');
     return;
   }
+
+  // Explicit repeaters mode. Only Add buttons associated with the named section
+  // may be clicked. No submission, no removal of existing entries.
+  if(process.argv.includes('--prepare-records')){
+    const cvEducation=Array.isArray(cv.education)?cv.education:[];
+    const cvExperience=Array.isArray(cv.experience)?cv.experience:[];
+    const report={mode:'PREPARE_RECORDS',source:{education:cvEducation.length,experience:cvExperience.length},actions:[],errors:[]};
+    for(const [kind,desired] of [['education',cvEducation.length],['experience',cvExperience.length]]){
+      if(desired<1||desired>12){report.errors.push({kind,reason:'Unexpected record count',desired});continue}
+      const getRows=()=>page.evaluate(k=>[...document.querySelectorAll('input[name]')].map(e=>e.name).filter(n=>n.startsWith('profile.'+k+'[')).map(n=>Number((n.match(/\[(\d+)\]/)||[])[1])).filter(Number.isInteger).reduce((a,n)=>Math.max(a,n+1),0),kind);
+      for(let attempts=0;attempts<desired;attempts++){
+        const count=await getRows();
+        if(count>=desired)break;
+        // Find Add button inside an ancestor section with a single section heading.
+        const info=await page.evaluate(k=>{
+          const buttons=[...document.querySelectorAll('button')].filter(b=>b.getClientRects().length&&b.type==='button'&&b.textContent.trim()==='Add');
+          return buttons.map((b,index)=>{
+            let p=b,hit=null;
+            for(let depth=0;depth<9&&p;depth++,p=p.parentElement){
+              const text=(p.innerText||'').slice(0,1500);
+              const heading=[...p.querySelectorAll('h1,h2,h3,h4,h5,h6')].map(h=>h.textContent.trim()).filter(Boolean);
+              if(heading.some(h=>new RegExp('^'+k+'(?:\\\\s|$)','i').test(h))){hit={index,depth,heading};break}
+            }
+            return hit;
+          }).filter(Boolean);
+        },kind);
+        if(info.length!==1){report.errors.push({kind,reason:'Cannot identify unique Add button',candidates:info});break}
+        const buttons=page.getByRole('button',{name:'Add',exact:true});
+        if(await buttons.count()!==2){report.errors.push({kind,reason:'Add button count changed'});break}
+        await buttons.nth(info[0].index).click({timeout:5000});
+        await page.waitForTimeout(400);
+        const next=await getRows();
+        if(next!==count+1){report.errors.push({kind,reason:'Add did not create exactly one row',before:count,after:next});break}
+        report.actions.push({kind,status:'ROW_ADDED',row:next});
+      }
+    }
+    report.finalRows={
+      education:await page.evaluate(()=>new Set([...document.querySelectorAll('input[name^="profile.education["]')].map(e=>e.name.match(/\[(\d+)\]/)?.[1]).filter(Boolean)).size),
+      experience:await page.evaluate(()=>new Set([...document.querySelectorAll('input[name^="profile.experience["]')].map(e=>e.name.match(/\[(\d+)\]/)?.[1]).filter(Boolean)).size)
+    };
+    console.log(JSON.stringify(report,null,2));
+    console.log('STOPPED BEFORE SUBMISSION; no fields filled in preparation mode.');
+    return;
+  }
   const fields=await page.evaluate(formScan);
   const fieldById=id=>fields.find(f=>f.id===id);
   const liveField=id=>page.locator(schema).filter({visible:true}).nth(id);
