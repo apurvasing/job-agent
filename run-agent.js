@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { chromium } = require('playwright');
+const { createJobContext, saveJobContext, loadJobContext, bindPortal, assertJobIdentity } = require('./job-context');
 process.chdir(__dirname);
 const CDP = 'http://127.0.0.1:9222';
 function stop(message) { throw new Error(message); }
@@ -140,6 +141,11 @@ async function openApplication(initial) {
     if (!destination) stop('Apply clicked, but destination tab was not detected. Check browser pop-up blocker.');
     await destination.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
     console.log('EXTERNAL APPLICATION OPENED:', destination.url());
+    const saved = loadJobContext(initial.contextId);
+    assertJobIdentity(saved, { company: initial.company, title: initial.title });
+    const bound = bindPortal(saved, destination.url());
+    saveJobContext(bound);
+    console.log('JOB CONTEXT SAVED:', bound.id, '| portal:', bound.portalUrl);
     console.log('CV READY:', path.join('CV', safeName(initial.company), safeName(initial.title), 'Apurva_Singh_CV.pdf'));
     console.log('STOPPED: External portals require portal-specific form support. No submission attempted.');
     return 'external';
@@ -154,6 +160,12 @@ async function openApplication(initial) {
   const job = JSON.parse(fs.readFileSync('current_job.json', 'utf8'));
   if (jobId(job.url) !== initial.id || norm(job.title) !== norm(initial.title) || norm(job.company) !== norm(initial.company) || String(job.description || '').trim().length < 100) stop('Extracted job/JD mismatch. No CV created.');
   console.log('JOB VERIFIED:', job.company, '|', job.title);
+  // Capture the immutable source JD BEFORE clicking Apply, even when the portal opens in a new tab.
+  const context = createJobContext({ source: 'LinkedIn', sourceUrl: job.url, sourceJobId: initial.id,
+    company: job.company, title: job.title, description: job.description });
+  saveJobContext(context);
+  initial.contextId = context.id;
+  console.log('PERSISTED SOURCE JD:', context.id, '| SHA256:', context.jdSha256);
   run('tailor-cv.js');
   const tailored = JSON.parse(fs.readFileSync('tailored_cv.json', 'utf8'));
   if (norm(tailored.target?.company) !== norm(job.company) || norm(tailored.target?.role) !== norm(job.title)) stop('Tailored CV target mismatch.');
