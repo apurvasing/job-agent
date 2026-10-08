@@ -27,6 +27,28 @@ function getValues() {
   return data;
 }
 async function prefill(page, values) {
+  // Kula renders both tabs in the DOM but hides the application controls
+  // until the user selects the Application form tab.
+  const firstName = page.getByPlaceholder('Enter first name', { exact: true });
+  if (!(await firstName.isVisible().catch(() => false))) {
+    const tabs = page.getByRole('tab', { name: /application form/i });
+    if (await tabs.count() === 1 && await tabs.isVisible()) {
+      await tabs.click({ timeout: 5000 });
+    } else {
+      const controls = page.getByText('Application form', { exact: true });
+      let clicked = false;
+      for (let i = 0; i < await controls.count(); i++) {
+        const item = controls.nth(i);
+        if (await item.isVisible().catch(() => false)) {
+          await item.click({ timeout: 5000 });
+          clicked = true;
+          break;
+        }
+      }
+      if (!clicked) throw Error('Application form tab could not be opened; stopped safely.');
+    }
+  }
+  await firstName.waitFor({ state: 'visible', timeout: 8000 });
   const filled = [], unresolved = [];
   for (const [placeholder, key] of FIELDS) {
     const value = values[key];
@@ -36,7 +58,8 @@ async function prefill(page, values) {
     }
     const field = page.getByPlaceholder(placeholder, { exact: true });
     if (await field.count() !== 1) { unresolved.push(key + ': field not unique'); continue; }
-    await field.fill(String(value));
+    if (!(await field.isVisible().catch(() => false))) { unresolved.push(key + ': field hidden'); continue; }
+    await field.fill(String(value), { timeout: 5000 });
     if (await field.inputValue() !== String(value)) throw Error('Verification failed: ' + key);
     filled.push(key);
   }
