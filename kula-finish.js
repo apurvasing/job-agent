@@ -4,7 +4,7 @@ const fs=require('fs'),path=require('path');
 const {chromium}=require('playwright');
 const {loadJobContext,saveJobContext,bindPortal}=require('./job-context');
 const {writeReview}=require('./final-review');
-const {fillUnique,selectExactOption,uploadUniqueResume}=require('./ats-fields');
+const {fillUnique,fillPhone,selectExactOption,uploadUniqueResume}=require('./ats-fields');
 const ID='c3c800187e0b8f0101e0';
 const PREFIX='https://careers.kula.ai/wadhwani-ai/34399-';
 function local(name){const p=path.join(__dirname,name);return fs.existsSync(p)?JSON.parse(fs.readFileSync(p,'utf8')):{}}
@@ -90,8 +90,11 @@ async function main(){
   console.log('Structured records supplied:',Array.isArray(normalized.education)?normalized.education.length:0,'education,',Array.isArray(normalized.experience)?normalized.experience.length:0,'experience');
   if(action==='--inspect'){console.log('No changes in inspect mode.');return}
   const done=[],issues=[];
-  for(const [placeholder,key] of [['Enter email','email'],['Add phone number','phone'],['Enter linkedin url','linkedin']])
+  for(const [placeholder,key] of [['Enter email','email'],['Enter linkedin url','linkedin']])
    await fill(page,placeholder,values[key],done,issues);
+  const phoneResult=await fillPhone(page,page.getByPlaceholder('Add phone number',{exact:true}),values.phone);
+  if(phoneResult.status==='VERIFIED')done.push('Add phone number');
+  else issues.push('Add phone number: '+phoneResult.status+(phoneResult.reason?' ('+phoneResult.reason+')':''));
   // Only an unambiguous single record per section is automated in this Kula revision.
   for(const [section,mappings] of [
     ['education',[['Search institution','institution'],['Search discipline','discipline'],['Search degree','degree']]],
