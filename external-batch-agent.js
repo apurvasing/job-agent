@@ -84,6 +84,44 @@ async function main(){
     console.log('STOPPED BEFORE SUBMISSION; no option clicked');
     return;
   }
+  // Location recovery is explicit and isolated from the general form guard.
+  // Use short queries because Kula rejects comma-separated free text.
+  if(process.argv.includes('--recover-locations')){
+    const targets=[
+      {name:'profile.education[0].location',query:'Kolkata'},
+      {name:'profile.experience[0].location',query:'[REDACTED_CITY]'}
+    ];
+    const results=[];
+    for(const item of targets){
+      const loc=page.locator('input[name="'+item.name+'"]');
+      if(await loc.count()!==1){results.push({field:item.name,status:'SKIPPED',reason:'Field identity mismatch'});continue}
+      const old=await loc.inputValue();
+      const options=[];
+      try{
+        await loc.fill(item.query,{timeout:5000});
+        for(let i=0;i<32;i++){
+          await page.waitForTimeout(300);
+          const list=await page.evaluate(()=>{
+            const dialogs=[...document.querySelectorAll('section.chakra-popover__content[role="dialog"]')].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden');
+            return dialogs.flatMap(d=>[...d.querySelectorAll('div[data-active],div.css-1pqveun')].filter(e=>e.getClientRects().length).map(e=>e.innerText.trim())).filter(Boolean);
+          });
+          if(list.length){options.push(...list);break}
+        }
+        // Only an unambiguous, exact city name or city-leading result may be chosen.
+        const city=item.query.toLowerCase();
+        const candidate=options.map((value,i)=>({value,i})).filter(o=>o.value.toLowerCase()===city);
+        if(candidate.length!==1){results.push({field:item.name,status:'UNRESOLVED',previousValue:old,query:item.query,options:options.slice(0,12)});continue}
+        const itemNode=page.locator('section.chakra-popover__content[role="dialog"]:visible div[data-active],section.chakra-popover__content[role="dialog"]:visible div.css-1pqveun').filter({visible:true}).filter({hasText:candidate[0].value});
+        if(await itemNode.count()!==1){results.push({field:item.name,status:'UNRESOLVED',reason:'Option locator ambiguous',options:options.slice(0,12)});continue}
+        await itemNode.click({timeout:3500});
+        await page.waitForTimeout(250);
+        results.push({field:item.name,status:await loc.getAttribute('aria-invalid')==='true'?'INVALID_AFTER_SELECTION':'SELECTED',value:await loc.inputValue()});
+      }catch(e){results.push({field:item.name,status:'ERROR',reason:e.message.slice(0,160)})}
+    }
+    console.log(JSON.stringify({mode:'LOCATION_RECOVERY',results},null,2));
+    console.log('STOPPED BEFORE SUBMISSION');
+    return;
+  }
   const fields=await page.evaluate(formScan);
   const fieldById=id=>fields.find(f=>f.id===id);
   const liveField=id=>page.locator(schema).filter({visible:true}).nth(id);
