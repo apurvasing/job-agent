@@ -258,7 +258,7 @@ async function main(){
      break;
     }
    }else{
-    if(target.tag==='button'&&/\b(add|remove|delete)\b/i.test(target.text))throw Error('Add/remove requires separate verified workflow');
+    if(target.role!=='option')throw Error('Generic button clicks blocked pending verified workflow');
     await locator.click({timeout:5000});
    }
    const fingerprint=JSON.stringify([decision.action,decision.id,decision.value||'']);
