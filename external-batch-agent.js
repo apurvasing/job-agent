@@ -44,7 +44,7 @@ async function chooseKulaSuggestion(page,loc,value){
   if(matches.length!==1)return {status:'UNRESOLVED',options:choices.slice(0,10)};
   const option=dialogs.locator('div[data-active],div[class*="css-1pqveun"]').filter({visible:true}).nth(matches[0].i);
   await option.click({timeout:3500});
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(300);
   const retained=await loc.inputValue();
   const invalid=await loc.getAttribute('aria-invalid');
   return norm(retained)===wanted&&invalid!=='true'?{status:'SELECTED',value:retained}:{status:'UNRESOLVED',reason:'Selection not retained or invalid',retained};
@@ -169,7 +169,7 @@ async function main(){
    if(!f||f.filled||f.error||a.confidence!=='high'||typeof a.value!=='string'||!a.value.trim())continue;
    // Until record and autocomplete handlers are verified, write only unambiguous contact fields.
    if(![1,2,3,4,5,10,13,17,22,23,24,25].includes(f.id)){unresolved.push({id:a.id,reason:'Requires specialized handler'});continue}
-   if([10,13,17].includes(f.id)&&(!/^((Education|Experience) #1)$/.test(f.section)||a.value.length>250&&f.id!==13)){unresolved.push({id:a.id,reason:'Record identity or length not verified'});continue}
+   if([10,13,17].includes(f.id)&&(!/^((Education|Experience) #1)$/.test(f.section)||a.value.length>(f.maxLength||250))){unresolved.push({id:a.id,reason:'Record identity or length not verified'});continue}
    if(f.type==='file'||f.type==='hidden'||f.type==='checkbox'||f.type==='radio'||f.options.length||/search |select |date/i.test(f.placeholder)||/location|city|state|country/i.test(f.placeholder+' '+f.label)){unresolved.push({id:a.id,reason:'Requires verified selection'});continue}
    let value=a.value;
    if(/phone|mobile/i.test(f.placeholder+' '+f.label)){
@@ -229,8 +229,16 @@ async function main(){
       try{
         const result=await chooseKulaSuggestion(page,target,a.value);
         if(result.status==='SELECTED')filled.push({id:f.id,section:f.section,field:f.placeholder,status:'SELECTED_VERIFIED'});
-        else unresolved.push({id:f.id,reason:'No exact Kula option',options:result.options||[],detail:result.reason});
-      }catch(e){unresolved.push({id:f.id,reason:'Autocomplete interaction failed: '+e.message.slice(0,120)})}
+        else {
+          // An unsuccessful search is not an accepted Kula value. Clear it rather
+          // than leave a text-only selection that triggers the form error guard.
+          await target.fill('',{timeout:5000});
+          unresolved.push({id:f.id,reason:'No exact Kula option',options:result.options||[],detail:result.reason});
+        }
+      }catch(e){
+        await target.fill('',{timeout:5000}).catch(()=>{});
+        unresolved.push({id:f.id,reason:'Autocomplete interaction failed: '+e.message.slice(0,120)});
+      }
     }
   }
   if(resumeField&&!resumeField.filled){
