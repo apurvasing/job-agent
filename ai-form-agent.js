@@ -67,7 +67,7 @@ async function main(){
    const controls=await snapshot(page);
    // The model may only target blank controls; retain original ids for safe action mapping.
    const actionable=controls.filter(c=>!c.disabled && !(c.hasValue && ['input','textarea','select'].includes(c.tag)) && !attempted.has(c.placeholder+'|'+c.label+'|'+c.id));
-   const prompt=JSON.stringify({verifiedCandidateData:data,controls:actionable,alreadyFilled:controls.filter(c=>c.hasValue).map(c=>({id:c.id,placeholder:c.placeholder,label:c.label})),previousActions:history.slice(-7),remainingSteps:MAX_STEPS-step});
+   const prompt=JSON.stringify({verifiedCandidateData:data,controls:actionable,alreadyFilled:controls.filter(c=>c.hasValue).map(c=>({id:c.id,placeholder:c.placeholder,label:c.label,invalid:c.invalid})),previousActions:history.slice(-7),remainingSteps:MAX_STEPS-step});
    const response=await client.chat.completions.create({model:MODEL,temperature:0,response_format:{type:'json_object'},messages:[{role:'system',content:SYSTEM},{role:'user',content:prompt}]});
    const usage=response.usage||{};
    spent+=((usage.prompt_tokens||0)*PRICE[MODEL][0]+(usage.completion_tokens||0)*PRICE[MODEL][1])/1000000;
@@ -84,6 +84,18 @@ async function main(){
    if(decision.action==='fill'){
     if(!['input','textarea'].includes(target.tag)||target.type==='file')throw Error('Unsafe fill target');
     if(typeof decision.value!=='string'||decision.value.length>500)throw Error('Invalid fill value');
+    // Country dial code is handled by the portal's separate +91 selector.
+    if(/phone|mobile/i.test(target.placeholder+' '+target.label)){
+     const digits=decision.value.replace(/\D/g,'');
+     const national=digits.length===12&&digits.startsWith('91')?digits.slice(2):digits;
+     if(!/^[6-9]\d{9}$/.test(national))throw Error('Phone must be a 10-digit Indian mobile number');
+     decision.value=national;
+    }
+    // Kula autocomplete text is NOT a committed selection. Never silently accept it.
+    if(/^search /i.test(target.placeholder)){
+     console.log('STOP: autocomplete field needs a real list selection:',target.placeholder);
+     break;
+    }
     await locator.fill(decision.value,{timeout:5000});
     attempted.add(target.placeholder+'|'+target.label+'|'+target.id);
     if((await locator.inputValue())!==decision.value)throw Error('Field value not retained');
