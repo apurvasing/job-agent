@@ -31,11 +31,12 @@ async function chooseKulaSuggestion(page,loc,value){
   await loc.fill(value,{timeout:5000});
   const dialogs=page.locator('section.chakra-popover__content[role="dialog"]:visible');
   let choices=[];
-  for(let tick=0;tick<25;tick++){
-    await page.waitForTimeout(250);
+  for(let tick=0;tick<40;tick++){
+    await page.waitForTimeout(350);
+    const message=await dialogs.allTextContents().catch(()=>[]);
+    if(message.some(t=>/loading\.\.\.|loading…/i.test(t)))continue;
     choices=await dialogs.locator('div[data-active],div[class*="css-1pqveun"]').filter({visible:true}).allTextContents().catch(()=>[]);
     if(choices.length)break;
-    const message=await dialogs.allTextContents().catch(()=>[]);
     if(message.some(t=>/no options found|no options available/i.test(t)))break;
   }
   const wanted=norm(value);
