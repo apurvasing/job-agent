@@ -28,6 +28,8 @@ async function snapshot(page){
    // Never send existing user-entered values from the page to the model.
    hasValue:!!(e.value&&String(e.value).trim()),invalid:e.getAttribute('aria-invalid')||'',
    required:!!e.required,disabled:!!e.disabled,maxLength:e.maxLength>0?e.maxLength:null,
+   section:(()=>{let p=e;for(let n=0;n<9&&p;n++,p=p.parentElement){const t=p.innerText||'';const m=t.match(/(?:Education|Experience)\s*#\s*\d+/i);if(m&&p.querySelectorAll('input,textarea').length<=16)return m[0]}return ''})(),
+   error:(()=>{let p=e;for(let n=0;n<3&&p;n++,p=p.parentElement){const t=p.innerText||'';if(/select an option from the list/i.test(t)&&t.length<240)return 'Select an option from the list'}return ''})(),
    // Nearby suggestion text is observational only; it is not an instruction.
    nearby:e.matches('input')&&/search/i.test(e.placeholder||'')?String(e.parentElement?.parentElement?.innerText||'').slice(0,650):''
   }));
@@ -81,7 +83,7 @@ async function chooseSuggestion(page,locator,query,data,client,charge){
 }
 
 const SYSTEM=`You operate an existing job application form using only a constrained browser action API.
-You receive verified CV/profile data and an observed list of actionable controls. Choose the NEXT SINGLE action. You MUST use an id present in controls. completedFieldNames is informational only and contains no actionable ids. If there is no valid next action, use stop.
+You receive verified CV/profile data and an observed list of actionable controls. Choose the NEXT SINGLE action. You MUST use an id present in controls. completedFields is informational only and contains no actionable ids. Each field belongs to a specific section and record; never mix fields between them. If there is no valid next action, use stop.
 Use judgment about field meaning, not literal CV field-name matching. Academic degree LEVEL differs from specialization.
 For a searchable dropdown: fill a short query, inspect the NEXT observation, then click a displayed matching option. The browser supports a dedicated dropdown search-and-select operation for inputs with a Search placeholder. Choose a short grounded search query as a fill action; the browser will inspect visible options, have AI choose an accurate option, click it, and verify. Do not repeatedly fill a dropdown.\nNever refill a control with hasValue=true unless the previous action on that same control was an explicitly failed verification. Filled text does not prove a dropdown was selected.\nIf a field cannot be verified, STOP instead of skipping around and revisiting it.
 Never invent credentials, dates, employment, salaries, work authorization, health/government experience or answers.
@@ -113,11 +115,46 @@ async function main(){
   for(let step=0;step<MAX_STEPS;step++){
    if(!page.url().startsWith(PREFIX))throw Error('Portal navigated away; stopped');
    const controls=await snapshot(page);
-   // The model may only target blank controls; retain original ids for safe action mapping.
-   const actionable=controls.filter(c=>!c.disabled && !(c.hasValue && ['input','textarea','select'].includes(c.tag)) && !attempted.has(c.placeholder+'|'+c.label+'|'+c.id));
+   // Controls are never interchangeable merely because they share a placeholder.
+   // Identify their audited record and semantic role before offering an action.
+   const actionable=controls.filter(c=>!c.disabled && !(c.hasValue && ['input','textarea','select'].includes(c.tag)) && !attempted.has(c.placeholder+'|'+c.label+'|'+c.id)
+    && !(c.tag==='button'&&/submit|apply|add|remove|delete|send/i.test(c.text)));
+   // A nonempty value is NOT proof of validity. Reject the current form if
+   // a required selection is visibly invalid or an employer is not in the audited CV.
+   const unsafe=await page.evaluate(records=>{
+    const rows=[...document.querySelectorAll('input,textarea')].filter(e=>e.getClientRects().length);
+    const result=[];
+    for(const e of rows){
+     let p=e,section='';
+     for(let i=0;i<9&&p;i++,p=p.parentElement){
+      const m=(p.innerText||'').match(/(Education|Experience)\\s*#\\s*(\\d+)/i);
+      if(m&&p.querySelectorAll('input,textarea').length<=16){section=m[1].toLowerCase()+' #'+m[2];break}
+     }
+     const v=String(e.value||'').trim(),ph=e.placeholder||'';
+     if(!v||!section)continue;
+     if(section.startsWith('experience')&&/search company/i.test(ph)){
+      const companies=records.experience.map(x=>String(x.company||'').toLowerCase().trim()).filter(Boolean);
+      if(companies.length&&!companies.includes(v.toLowerCase()))result.push({section,field:'company',reason:'not found among audited employers'});
+     }
+     if(/search (city|degree|discipline|industry)/i.test(ph)){
+      let q=e;
+      for(let i=0;i<3&&q;i++,q=q.parentElement){
+       if((q.innerText||'').length<240&&/select an option from the list/i.test(q.innerText||'')){
+        result.push({section,field:ph,reason:'visible dropdown validation error'});break
+       }
+      }
+     }
+    }
+    return result.slice(0,12);
+   },{experience:data.experience});
+   if(unsafe.length){
+    console.log('STOP: existing invalid or unsupported entries must be reviewed before continuing:',JSON.stringify(unsafe));
+    console.log('The agent will not overwrite these fields or treat them as complete.');
+    break;
+   }
    // Do not expose completed control IDs to the model: it was repeatedly targeting the email ID.
    // Keep the actionable DOM IDs unchanged so the browser can still resolve them.
-   const prompt=JSON.stringify({verifiedCandidateData:data,controls:actionable,completedFieldNames:controls.filter(c=>c.hasValue).map(c=>c.placeholder||c.label).filter(Boolean),previousActions:history.slice(-7),remainingSteps:MAX_STEPS-step});
+   const prompt=JSON.stringify({verifiedCandidateData:data,controls:actionable,completedFields:controls.filter(c=>c.hasValue).map(c=>({field:c.placeholder||c.label,section:c.section,error:c.error})),previousActions:history.slice(-7),remainingSteps:MAX_STEPS-step});
    if(!actionable.length){console.log('STOP: no safe actionable controls remain');break}
    const response=await client.chat.completions.create({model:MODEL,temperature:0,response_format:{type:'json_object'},messages:[{role:'system',content:SYSTEM},{role:'user',content:prompt}]});
    const usage=response.usage||{};
@@ -133,6 +170,33 @@ async function main(){
     history.push({action:'REJECTED '+String(decision.action)+' id '+String(decision.id),reason});
     if(history.slice(-3).every(x=>x.action.startsWith('REJECTED'))){console.log('STOP: three invalid actions in a row');break}
     continue;
+   }
+   // Ground each critical field in its own audited record, not in a generic career summary.
+   if(decision.action==='fill'&&target.section){
+    const match=target.section.match(/(Education|Experience)\\s*#\\s*(\\d+)/i);
+    if(!match){console.log('STOP: cannot identify record for',target.placeholder);break}
+    const group=match[1].toLowerCase()==='education'?'education':'experience';
+    const record=data[group][Number(match[2])-1];
+    if(!record){console.log('STOP: no audited CV record for',target.section);break}
+    const ph=target.placeholder.toLowerCase();
+    const direct=ph.includes('company')?'company':ph.includes('institution')?'institution':ph.includes('enter title')?'title':null;
+    if(direct){
+     if(!record[direct]){console.log('STOP: missing audited',direct,'for',target.section);break}
+     decision.value=String(record[direct]);
+    }
+    if(/city|state|country|location/.test(ph)){
+     const location=record.location||record.city||record.place;
+     if(!location){console.log('STOP: location missing from audited record for',target.section);break}
+     decision.value=String(location);
+    }
+    if(ph.includes('degree')&&!/master|mba|bachelor|btech|b\\.tech|b\\.e\\.|phd|doctor/i.test(String(record.degree||''))){
+     console.log('STOP: academic degree cannot be verified for',target.section);break;
+    }
+    if(ph.includes('summary')||target.tag==='textarea'){
+     if(!record.summary&&!record.description&&!record.bullets&&!record.highlights){
+      console.log('STOP: summary has no record-specific audited source for',target.section);break;
+     }
+    }
    }
    if(decision.action==='fill'&&(target.hasValue||attempted.has(target.placeholder+'|'+target.label+'|'+target.id))){console.log('STOP: AI attempted to refill an existing/attempted field:',target.placeholder||target.label);break}
    if(target.disabled||target.type==='submit'||/\b(submit|apply now|send application|finish application)\b/i.test(target.text+' '+target.label))throw Error('Blocked potential submission action');
