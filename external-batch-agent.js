@@ -45,7 +45,7 @@ async function main(){
   const actions=Array.isArray(plan.actions)?plan.actions:[];
   const filled=[];
   const dryRun=!process.argv.includes('--fill');
-  if(!dryRun)throw Error('Fill mode temporarily disabled until field-to-record mapping and existing validation errors are resolved; use preview only');
+  if(!dryRun)throw Error('Fill mode temporarily disabled until dropdown and date handlers are verified; use preview only');
   for(const a of actions){
    const f=fields.find(x=>x.id===a.id);
    if(!f||f.filled||f.error||a.confidence!=='high'||typeof a.value!=='string'||!a.value.trim())continue;
@@ -65,8 +65,9 @@ async function main(){
    filled.push({id:f.id,section:f.section,field:f.placeholder||f.label});
   }
   const fieldReport=fields.map(f=>({id:f.id,section:f.section,field:f.placeholder||f.label,type:f.type,kind:f.kind,filled:f.filled,error:f.error,maxLength:f.maxLength}));
+  const unresolvedWithTypes=unresolved.map(u=>({...u,kind:fields.find(f=>f.id===u.id)?.kind||'unknown'}));
   const errors=await page.evaluate(()=>[...document.querySelectorAll('input,textarea,select')].filter(e=>e.getClientRects().length).map((e,i)=>({id:i,invalid:e.getAttribute('aria-invalid')==='true'})).filter(x=>x.invalid));
-  console.log(JSON.stringify({mode:dryRun?'PREVIEW':'FILL',fieldCount:fields.length,fields:fieldReport,planned:actions.length,filled,unresolved,errors,estimatedTokens:response.usage?.total_tokens||0},null,2));
+  console.log(JSON.stringify({mode:dryRun?'PREVIEW':'FILL',fieldCount:fields.length,fields:fieldReport,planned:actions.length,filled,unresolved:unresolvedWithTypes,errors,estimatedTokens:response.usage?.total_tokens||0},null,2));
   console.log('STOPPED BEFORE SUBMISSION; dropdowns and repeated records require verified follow-up.');
  }finally{await browser.close().catch(()=>{})}
 }
