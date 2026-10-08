@@ -157,7 +157,15 @@ async function main(){
     }
     await locator.fill(decision.value,{timeout:5000});
     attempted.add(target.placeholder+'|'+target.label+'|'+target.id);
-    if((await locator.inputValue())!==decision.value)throw Error('Field value not retained');
+    const retained=await locator.inputValue();
+    if(retained!==decision.value){
+     console.log('STOP: field value not retained:',target.placeholder||target.label,
+       '| requested length:',decision.value.length,
+       '| retained length:',retained.length,
+       '| field type:',target.tag,
+       '| maxlength:',await locator.getAttribute('maxlength'));
+     break;
+    }
    }else{
     if(target.tag==='button'&&/\b(add|remove|delete)\b/i.test(target.text))throw Error('Add/remove requires separate verified workflow');
     await locator.click({timeout:5000});
