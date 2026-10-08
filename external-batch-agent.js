@@ -102,42 +102,127 @@ function employerSupported(record,value){
   });
 }
 
-// Select only an actual month cell in a month-year picker.
-// If Kula requires a day, leave the date empty rather than fabricate one.
-async function selectKulaMonth(page,loc,value){
-  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(value))return {status:'UNRESOLVED',reason:'Invalid month/year'};
+// Hard per-application ceilings. A repeat attempt starts a new run, but
+// this invocation can neither retry API calls indefinitely nor run forever.
+const KULA_LIMITS=Object.freeze({
+  maxWallMs:9*60*1000,
+  maxModelCalls:9,
+  maxTotalTokens:40000,
+  maxCompletionTokens:2500,
+  apiTimeoutMs:35000,
+  maxDateYearSteps:20
+});
+const KULA_MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+// Detect the calendar actually visible next to the clicked field. Kula's UI
+// sometimes uses a custom month grid, not react-datepicker's CSS classes.
+// data-kula-* attributes label DOM nodes only; they do not alter form values.
+async function inspectKulaMonthGrid(page,loc){
+  const inputBox=await loc.boundingBox();
+  if(!inputBox)return {ok:false,reason:'Date input not visible'};
+  return page.evaluate(({left,top,width,height})=>{
+    const visible=e=>e instanceof Element&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
+    const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const bounds=e=>e.getBoundingClientRect();
+    document.querySelectorAll('[data-kula-month-grid],[data-kula-date-nav],[data-kula-date-month]').forEach(e=>{
+      e.removeAttribute('data-kula-month-grid');e.removeAttribute('data-kula-date-nav');e.removeAttribute('data-kula-date-month');
+    });
+    const elements=[...document.querySelectorAll('div,section,article,[role="dialog"]')].filter(visible);
+    const candidates=elements.map(e=>{
+      const r=bounds(e),t=(e.innerText||'').trim();
+      if(r.width<175||r.width>520||r.height<145||r.height>510||!/\b(?:19|20)\d{2}\b/.test(t))return null;
+      if(!months.every(m=>new RegExp('\\b'+m+'\\b','i').test(t)))return null;
+      // Must be a small popup near the active date field, not an unrelated form section.
+      if(r.left>left+width+180||r.right<left-140||r.top>top+height+220||r.bottom<top-170)return null;
+      return {e,r,area:r.width*r.height};
+    }).filter(Boolean).sort((a,b)=>a.area-b.area);
+    if(!candidates.length)return {ok:false,reason:'Visible month grid not located',visiblePickers:document.querySelectorAll('.react-datepicker').length};
+    const {e:root,r}=candidates[0];
+    root.setAttribute('data-kula-month-grid','active');
+    const years=[...new Set((root.innerText.match(/\b(?:19|20)\d{2}\b/g)||[]).map(Number))];
+    if(years.length!==1)return {ok:false,reason:'Calendar heading year not unique',years};
+    const labels=[];
+    for(let m=0;m<12;m++){
+      const short=months[m],long=new Date(Date.UTC(2000,m,1)).toLocaleString('en-US',{month:'long',timeZone:'UTC'});
+      const cells=[...root.querySelectorAll('*')].filter(el=>{
+        if(!visible(el))return false;
+        const t=(el.textContent||'').trim();
+        if(t.toLowerCase()!==short.toLowerCase()&&t.toLowerCase()!==long.toLowerCase())return false;
+        return ![...el.children].some(child=>(child.textContent||'').trim().toLowerCase()===t.toLowerCase());
+      }).sort((a,b)=>bounds(a).width*bounds(a).height-bounds(b).width*bounds(b).height);
+      if(cells.length!==1)return {ok:false,reason:'Calendar month label not unique',month:short,count:cells.length};
+      cells[0].setAttribute('data-kula-date-month',String(m+1));
+      labels.push(short);
+    }
+    const topControls=[...root.querySelectorAll('button,[role="button"],svg')].filter(visible).filter(el=>{
+      const b=bounds(el);
+      return b.width>8&&b.width<75&&b.height>8&&b.height<75&&b.top>=r.top-8&&b.top<r.top+78;
+    });
+    // Prefer semantic buttons, falling back to SVG arrows (click bubbles).
+    const choose=side=>{
+      const eligible=topControls.filter(el=>{
+        const b=bounds(el),mid=b.left+b.width/2;
+        return side==='previous'?mid<r.left+r.width*.34:mid>r.left+r.width*.66;
+      }).sort((a,b)=>{
+        const ar=bounds(a),br=bounds(b);
+        const aprio=a.matches('button,[role="button"]')?0:1,bprio=b.matches('button,[role="button"]')?0:1;
+        return aprio-bprio||Math.abs(ar.top-r.top)-Math.abs(br.top-r.top);
+      });
+      if(eligible.length){
+        const el=eligible[0];
+        if(el.hasAttribute('disabled')||el.getAttribute('aria-disabled')==='true')return false;
+        el.setAttribute('data-kula-date-nav',side);
+        return true;
+      }
+      return false;
+    };
+    return {ok:true,year:years[0],months:labels,previous:choose('previous'),next:choose('next')};
+  },{left:inputBox.x,top:inputBox.y,width:inputBox.width,height:inputBox.height});
+}
+
+function kulaMonthMatches(value,expected){
+  if(typeof value!=='string'||! /^\d{4}-(0[1-9]|1[0-2])$/.test(expected))return false;
+  const [year,month]=expected.split('-');
+  const short=KULA_MONTHS[Number(month)-1],long=new Date(Date.UTC(2000,Number(month)-1,1)).toLocaleString('en-US',{month:'long',timeZone:'UTC'});
+  const normalized=value.trim().toLowerCase();
+  return new RegExp('(?:^|\\D)'+year+'(?:\\D|$)').test(normalized)&&(
+    new RegExp('\\b'+short+'\\b','i').test(value)||
+    new RegExp('\\b'+long+'\\b','i').test(value)||
+    new RegExp('(?:^|\\D)0?'+Number(month)+'(?:\\D|$)').test(value)
+  );
+}
+
+async function selectKulaMonth(page,loc,value,checkBudget=()=>true){
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(value))return {status:'UNRESOLVED',reason:'Invalid month/year source date'};
   const [year,month]=value.split('-').map(Number);
-  await loc.click({timeout:4000});
-  await page.waitForTimeout(180);
-  const cal=page.locator('.react-datepicker:visible').last();
-  if(await cal.count()!==1)return {status:'UNRESOLVED',reason:'Calendar not detected'};
-  let months=cal.locator('.react-datepicker__month-text:visible');
-  if(await months.count()===0)return {status:'UNRESOLVED',reason:'Day-only datepicker; cannot select a month without inventing a day'};
-  const head=cal.locator('.react-datepicker__current-month').first();
-  for(let n=0;n<25;n++){
-    const title=await head.innerText().catch(()=>'');
-    const matches=title.match(/\b(?:19|20)\d{2}\b/g)||[];
-    if(matches.length!==1)return {status:'UNRESOLVED',reason:'Month picker year ambiguous',heading:title};
-    const shown=Number(matches[0]);
-    if(shown===year)break;
-    const nav=cal.locator('.react-datepicker__navigation--'+(shown>year?'previous':'next')).first();
-    if(await nav.count()!==1)return {status:'UNRESOLVED',reason:'Month picker navigation unavailable'};
-    await nav.click({timeout:2500});
-    await page.waitForTimeout(80);
-    if(n===24)return {status:'UNRESOLVED',reason:'Year beyond safe navigation range'};
+  await loc.click({timeout:3500});
+  await page.waitForTimeout(150);
+  let state=await inspectKulaMonthGrid(page,loc);
+  if(!state.ok)return {status:'UNRESOLVED',reason:state.reason||'Calendar not recognized',detail:state};
+  let steps=0;
+  while(state.year!==year){
+    if(!checkBudget())return {status:'UNRESOLVED',reason:'Overall job runtime limit reached'};
+    if(++steps>KULA_LIMITS.maxDateYearSteps)return {status:'UNRESOLVED',reason:'Date year navigation limit reached',shownYear:state.year,targetYear:year};
+    const direction=state.year>year?'previous':'next';
+    if(!state[direction])return {status:'UNRESOLVED',reason:'Calendar year navigation not available',direction,shownYear:state.year};
+    await page.locator('[data-kula-date-nav="'+direction+'"]').click({timeout:2500});
+    await page.waitForTimeout(75);
+    const next=await inspectKulaMonthGrid(page,loc);
+    if(!next.ok)return {status:'UNRESOLVED',reason:next.reason||'Calendar disappeared during navigation'};
+    if(next.year===state.year)return {status:'UNRESOLVED',reason:'Year navigation did not advance',year:next.year};
+    if(Math.abs(next.year-year)>=Math.abs(state.year-year))return {status:'UNRESOLVED',reason:'Year navigation moved away from requested date',year:next.year};
+    state=next;
   }
-  months=cal.locator('.react-datepicker__month-text:visible');
-  const short=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][month-1];
-  const long=new Date(Date.UTC(2000,month-1,1)).toLocaleString('en-US',{month:'long',timeZone:'UTC'});
-  const texts=await months.allTextContents();
-  const match=texts.map((t,i)=>({text:t.trim(),i})).filter(x=>x.text.toLowerCase()===short.toLowerCase()||x.text.toLowerCase()===long.toLowerCase());
-  if(match.length!==1)return {status:'UNRESOLVED',reason:'Month option not uniquely identified',options:texts};
-  await months.nth(match[0].i).click({timeout:3000});
-  await page.waitForTimeout(220);
+  const monthCell=page.locator('[data-kula-date-month="'+month+'"]');
+  if(await monthCell.count()!==1)return {status:'UNRESOLVED',reason:'Target month option is ambiguous'};
+  const disabled=await monthCell.evaluate(e=>!!e.closest('[disabled],[aria-disabled="true"]'));
+  if(disabled)return {status:'UNRESOLVED',reason:'Target month disabled by form'};
+  await monthCell.click({timeout:3000});
+  await page.waitForTimeout(160);
   const retained=await loc.inputValue();
-  return retained&&await loc.getAttribute('aria-invalid')!=='true'
-    ?{status:'SELECTED_MONTH',value:retained,source:value,warning:'Confirm display format before submission'}
-    :{status:'UNRESOLVED',reason:'Calendar did not retain month selection',retained};
+  const invalid=await loc.getAttribute('aria-invalid');
+  if(!kulaMonthMatches(retained,value)||invalid==='true')return {status:'UNRESOLVED',reason:'Month/year not retained or mismatched',retained,expected:value};
+  return {status:'SELECTED_MONTH',value:retained,source:value};
 }
 
 async function main(){
@@ -328,6 +413,12 @@ async function main(){
   // This mode never clicks final Submit, Remove, or any unknown control.
   if(process.argv.includes('--complete-kula')){
     const audit={mode:'COMPLETE_KULA',rowsAdded:[],filled:[],unresolved:[],errors:[]};
+    const startedAt=Date.now();
+    const usage={calls:0,promptTokens:0,completionTokens:0,totalTokens:0};
+    const inTime=()=>Date.now()-startedAt<KULA_LIMITS.maxWallMs;
+    const progress=(section,message)=>console.error('[KULA] '+section+': '+message+' ('+Math.round((Date.now()-startedAt)/1000)+'s, '+usage.calls+' API calls, '+usage.totalTokens+' tokens)');
+    const costsExhausted=()=>usage.calls>=KULA_LIMITS.maxModelCalls||usage.totalTokens>=KULA_LIMITS.maxTotalTokens;
+    progress('START','deadline 9 minutes; max 9 AI calls and 40,000 total model tokens');
     const sources={education:Array.isArray(cv.education)?cv.education:[],experience:Array.isArray(cv.experience)?cv.experience:[]};
     const getCount=async kind=>page.evaluate(k=>new Set([...document.querySelectorAll('input[name]')].map(e=>e.name).filter(n=>n.startsWith('profile.'+k+'[')).map(n=>(n.match(/\[(\d+)\]/)||[])[1]).filter(x=>x!==undefined)).size,kind);
     for(const kind of ['education','experience']){
@@ -356,7 +447,7 @@ async function main(){
     }
     const snapshot=await page.evaluate(formScan);
     // Map each CV row independently so later records cannot be silently dropped.
-    const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY});
+    const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:KULA_LIMITS.apiTimeoutMs,maxRetries:0});
     const answers=fs.existsSync(path.join(__dirname,'kula-answers.json'))?read('kula-answers.json'):{};
     const actions=[];
     const groups=[{section:'',record:null,fields:snapshot.filter(f=>!f.section&&!f.filled&&!f.error&&!['upload','radio','checkbox'].includes(f.kind))}];
@@ -368,14 +459,31 @@ async function main(){
     }
     for(const group of groups){
       if(!group.fields.length)continue;
+      if(!inTime()||costsExhausted()){
+        audit.errors.push({section:group.section,reason:'Hard job time/token/API-call budget reached; remaining rows not planned'});
+        progress('BUDGET','stopping further AI requests');
+        break;
+      }
+      progress(group.section||'General','planning '+group.fields.length+' fields');
       try{
+        const requestData=JSON.stringify({section:group.section,fields:group.fields,record:group.record,profile,answers});
+        const expectedInput=Math.ceil(requestData.length/3)+500;
+        if(usage.totalTokens+expectedInput+KULA_LIMITS.maxCompletionTokens>KULA_LIMITS.maxTotalTokens){
+          audit.errors.push({section:group.section,reason:'Projected request would exceed model-token budget'});
+          break;
+        }
+        usage.calls++;
         const response=await client.chat.completions.create({
-          model:MODEL,response_format:{type:'json_object'},
+          model:MODEL,max_completion_tokens:KULA_LIMITS.maxCompletionTokens,response_format:{type:'json_object'},
           messages:[
             {role:'system',content:'Map a single CV record to job application fields. Return JSON with actions:[{id:number,value:string,confidence:"high",reason:string}] and unresolved:[{id:number,reason:string}]. Address EVERY supplied field exactly once, either action or unresolved. Only use provided record, profile and answers. Never invent details, employers, dates or locations. Use YYYY-MM for month-only dates, never invent a day. For summaries use only matching record facts, max 2000 chars. For autocomplete return a source-backed search term. Never submit.'},
-            {role:'user',content:JSON.stringify({section:group.section,fields:group.fields,record:group.record,profile,answers})}
+            {role:'user',content:requestData}
           ]
         });
+        usage.promptTokens+=response.usage?.prompt_tokens||expectedInput;
+        usage.completionTokens+=response.usage?.completion_tokens||KULA_LIMITS.maxCompletionTokens;
+        usage.totalTokens+=response.usage?.total_tokens||(expectedInput+KULA_LIMITS.maxCompletionTokens);
+        if(!response.choices?.[0]?.message?.content)throw Error('Model returned no parsable content');
         const plan=JSON.parse(response.choices[0].message.content);
         const allowed=new Set(group.fields.map(f=>f.id));
         const addressed=new Set();
@@ -388,10 +496,16 @@ async function main(){
         for(const field of group.fields){
           if(!addressed.has(field.id))audit.unresolved.push({id:field.id,section:group.section,reason:'AI omitted this field; not filled'});
         }
-      }catch(e){audit.errors.push({section:group.section,reason:'Planning failed: '+String(e.message).slice(0,180)})}
+      }catch(e){
+        audit.errors.push({section:group.section,reason:'Planning failed: '+String(e.message).slice(0,180)});
+        progress(group.section||'General','AI planning error; stopped to protect budget');
+        break;
+      }
     }
     const companySupported=employerSupported;
+    progress('FILL','applying '+actions.length+' verified actions');
     for(const action of actions){
+      if(!inTime()){audit.errors.push({reason:'Hard 9-minute runtime limit reached; remaining fields not attempted'});progress('BUDGET','stopping browser actions');break}
       const field=snapshot.find(f=>f.id===action.id);
       if(!field||field.filled||field.error)continue;
       if(action.confidence!=='high'||typeof action.value!=='string'||!action.value.trim()){
@@ -424,7 +538,8 @@ async function main(){
           }
         }else if(field.kind==='date'){
           if(/^\d{4}-\d{2}$/.test(value)){
-            const result=await selectKulaMonth(page,loc,value);
+            progress(field.section||'General','selecting date '+value);
+            const result=await selectKulaMonth(page,loc,value,inTime);
             if(result.status==='SELECTED_MONTH')audit.filled.push({id:field.id,section:field.section,field:'Date',value:result.value,status:'VERIFIED_MONTH_PICKER',warning:result.warning});
             else audit.unresolved.push({id:field.id,reason:result.reason,proposed:value});
           }else if(/^\d{4}-\d{2}-\d{2}$/.test(value)){
@@ -475,9 +590,11 @@ async function main(){
     audit.summary={sourceRows:{education:sources.education.length,experience:sources.experience.length},
       filledThisRun:audit.filled.length,filledTotal:audit.fieldStatus.filled,controls:audit.fieldStatus.total,
       missingBySection:Object.fromEntries([...new Set(audit.fieldStatus.missing.map(f=>f.section||'General'))].map(k=>[k,audit.fieldStatus.missing.filter(f=>(f.section||'General')===k).map(f=>f.placeholder||f.label)])),
-      errors:audit.errors.length,existingCompanyReviews:audit.reviewExisting.length};
+      errors:audit.errors.length,existingCompanyReviews:audit.reviewExisting.length,
+      elapsedSeconds:Math.round((Date.now()-startedAt)/1000),modelUsage:usage,limits:KULA_LIMITS};
     const auditPath=path.join(__dirname,'kula-audit-latest.json');
     fs.writeFileSync(auditPath,JSON.stringify(audit,null,2));
+    progress('DONE','audit saved; no submission attempted');
     console.log(JSON.stringify({mode:audit.mode,summary:audit.summary,reviewExisting:audit.reviewExisting,
       unresolvedDates:audit.unresolved.filter(x=>/date|calendar|month|year/i.test(x.reason||'')).map(x=>({id:x.id,reason:x.reason,proposed:x.proposed})),
       errors:audit.errors,auditFile:auditPath},null,2));
