@@ -175,23 +175,26 @@ async function main(){
       for(let attempts=0;attempts<desired;attempts++){
         const count=await getRows();
         if(count>=desired)break;
-        // Find Add button inside an ancestor section with a single section heading.
-        const info=await page.evaluate(k=>{
-          const buttons=[...document.querySelectorAll('button')].filter(b=>b.getClientRects().length&&b.type==='button'&&b.textContent.trim()==='Add');
-          return buttons.map((b,index)=>{
-            let p=b,hit=null;
-            for(let depth=0;depth<9&&p;depth++,p=p.parentElement){
-              const text=(p.innerText||'').slice(0,1500);
-              const heading=[...p.querySelectorAll('h1,h2,h3,h4,h5,h6')].map(h=>h.textContent.trim()).filter(Boolean);
-              if(heading.some(h=>new RegExp('^'+k+'(?:\\\\s|$)','i').test(h))){hit={index,depth,heading};break}
-            }
-            return hit;
-          }).filter(Boolean);
-        },kind);
-        if(info.length!==1){report.errors.push({kind,reason:'Cannot identify unique Add button',candidates:info});break}
+        // Kula shows exactly two Add controls in document order:
+        // education section first, experience section second.
+        // Verify this against the relative position of the existing record inputs.
+        const selection=await page.evaluate(()=>{
+          const visible=e=>e.getClientRects().length>0;
+          const buttons=[...document.querySelectorAll('button')].filter(b=>visible(b)&&b.type==='button'&&b.textContent.trim()==='Add');
+          const education=document.querySelector('input[name="profile.education[0].institution"]');
+          const experience=document.querySelector('input[name="profile.experience[0].title"]');
+          if(buttons.length!==2||!education||!experience)return {ok:false,reason:'Unexpected buttons or record fields',buttonCount:buttons.length};
+          const relative=(x,y)=>Boolean(x.compareDocumentPosition(y)&Node.DOCUMENT_POSITION_FOLLOWING);
+          // Education Add follows education inputs, precedes experience inputs.
+          // Experience Add follows experience inputs.
+          const ok=relative(education,buttons[0])&&relative(buttons[0],experience)&&relative(experience,buttons[1]);
+          return {ok,reason:ok?'Verified section order':'Add buttons do not match expected section order'};
+        });
+        if(!selection.ok){report.errors.push({kind,reason:selection.reason});break}
         const buttons=page.getByRole('button',{name:'Add',exact:true});
         if(await buttons.count()!==2){report.errors.push({kind,reason:'Add button count changed'});break}
-        await buttons.nth(info[0].index).click({timeout:5000});
+        const buttonIndex=kind==='education'?0:1;
+        await buttons.nth(buttonIndex).click({timeout:5000});
         await page.waitForTimeout(400);
         const next=await getRows();
         if(next!==count+1){report.errors.push({kind,reason:'Add did not create exactly one row',before:count,after:next});break}
