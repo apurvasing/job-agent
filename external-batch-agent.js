@@ -265,16 +265,41 @@ async function main(){
       }
     }
     const snapshot=await page.evaluate(formScan);
-    const response=await new OpenAI({apiKey:process.env.OPENAI_API_KEY}).chat.completions.create({
-      model:MODEL,temperature:0,response_format:{type:'json_object'},
-      messages:[
-        {role:'system',content:'You map one job application to audited CV records. Return JSON {"actions":[{"id":0,"value":"...","confidence":"high","reason":"..."}],"unresolved":[{"id":0,"reason":"..."}]}. Every id refers to the supplied field snapshot. There are multiple education and experience rows. Match row #N ONLY to source array index N-1. Preserve existing filled fields. For autocomplete propose source-backed query text, never fabricate. For dates use ISO YYYY-MM-DD only when source gives exact day, otherwise YYYY-MM if source provides month and year. Never invent day/month. For summaries use only bullets of the matching employment record, max 2000 characters. For salary/notice/location use exact literal values in profile or answers. Do not answer unlabeled Yes/No radios. Do not submit.'},
-        {role:'user',content:JSON.stringify({fields:snapshot,education:sources.education,experience:sources.experience,profile,answers:fs.existsSync(path.join(__dirname,'kula-answers.json'))?read('kula-answers.json'):{}})}
-      ]
-    });
-    const plan=JSON.parse(response.choices[0].message.content);
-    audit.unresolved.push(...(Array.isArray(plan.unresolved)?plan.unresolved:[]));
-    const actions=Array.isArray(plan.actions)?plan.actions:[];
+    // Map each CV row independently so later records cannot be silently dropped.
+    const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY});
+    const answers=fs.existsSync(path.join(__dirname,'kula-answers.json'))?read('kula-answers.json'):{};
+    const actions=[];
+    const groups=[{section:'',record:null,fields:snapshot.filter(f=>!f.section&&!f.filled&&!f.error&&!['upload','radio','checkbox'].includes(f.kind))}];
+    for(const kind of ['education','experience']){
+      for(let i=0;i<sources[kind].length;i++){
+        const section=(kind==='education'?'Education':'Experience')+' #'+(i+1);
+        groups.push({section,record:sources[kind][i],fields:snapshot.filter(f=>f.section===section&&!f.filled&&!f.error&&!['upload','radio','checkbox'].includes(f.kind))});
+      }
+    }
+    for(const group of groups){
+      if(!group.fields.length)continue;
+      try{
+        const response=await client.chat.completions.create({
+          model:MODEL,temperature:0,response_format:{type:'json_object'},
+          messages:[
+            {role:'system',content:'Map a single CV record to job application fields. Return JSON with actions:[{id:number,value:string,confidence:"high",reason:string}] and unresolved:[{id:number,reason:string}]. Address EVERY supplied field exactly once, either action or unresolved. Only use provided record, profile and answers. Never invent details, employers, dates or locations. Use YYYY-MM for month-only dates, never invent a day. For summaries use only matching record facts, max 2000 chars. For autocomplete return a source-backed search term. Never submit.'},
+            {role:'user',content:JSON.stringify({section:group.section,fields:group.fields,record:group.record,profile,answers})}
+          ]
+        });
+        const plan=JSON.parse(response.choices[0].message.content);
+        const allowed=new Set(group.fields.map(f=>f.id));
+        const addressed=new Set();
+        for(const action of Array.isArray(plan.actions)?plan.actions:[]){
+          if(allowed.has(action.id)&&!addressed.has(action.id)){actions.push(action);addressed.add(action.id)}
+        }
+        for(const issue of Array.isArray(plan.unresolved)?plan.unresolved:[]){
+          if(allowed.has(issue.id)&&!addressed.has(issue.id)){audit.unresolved.push(issue);addressed.add(issue.id)}
+        }
+        for(const field of group.fields){
+          if(!addressed.has(field.id))audit.unresolved.push({id:field.id,section:group.section,reason:'AI omitted this field; not filled'});
+        }
+      }catch(e){audit.errors.push({section:group.section,reason:'Planning failed: '+String(e.message).slice(0,180)})}
+    }
     for(const action of actions){
       const field=snapshot.find(f=>f.id===action.id);
       if(!field||field.filled||field.error||action.confidence!=='high'||typeof action.value!=='string'||!action.value.trim())continue;
