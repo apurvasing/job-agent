@@ -66,7 +66,24 @@ async function prefill(page, values) {
   // Explicitly confirmed in the conversation: Yes, open to relocating.
   const yes = page.getByRole('radio', { name: 'Yes', exact: true });
   if (await yes.count() === 1) {
-    await yes.check();
+    // Chakra renders a visually overlaid radio input; click the visible
+    // associated label rather than the intercepted native input.
+    const radioLabel = page.locator('label').filter({ has: yes });
+    if (await radioLabel.count() === 1 && await radioLabel.isVisible()) {
+      await radioLabel.click({ timeout: 5000 });
+    } else {
+      const matching = page.getByText('Yes', { exact: true });
+      let clicked = false;
+      for (let i = 0; i < await matching.count(); i++) {
+        const candidate = matching.nth(i);
+        if (await candidate.isVisible().catch(() => false)) {
+          await candidate.click({ timeout: 5000 });
+          clicked = true;
+          break;
+        }
+      }
+      if (!clicked) throw Error('Visible relocation Yes label not found');
+    }
     if (!await yes.isChecked()) throw Error('Relocation verification failed');
     filled.push('openToRelocate=Yes');
   } else unresolved.push('openToRelocate: radio not unique');
