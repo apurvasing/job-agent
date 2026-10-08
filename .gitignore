@@ -15,3 +15,6 @@ reports/
 *.log
 node_modules/
 .DS_Store
+
+kula-answers.json
+kula-details.json
