@@ -95,18 +95,28 @@ async function main(){
   const phoneResult=await fillPhone(page,page.getByPlaceholder('Add phone number',{exact:true}),values.phone);
   if(phoneResult.status==='VERIFIED')done.push('Add phone number');
   else issues.push('Add phone number: '+phoneResult.status+(phoneResult.reason?' ('+phoneResult.reason+')':''));
-  // Only an unambiguous single record per section is automated in this Kula revision.
+  // The portal exposes one unsaved editor per section and an Add button for each.
+  // Do not click Add until required dropdown choices and exact dates can be verified.
+  // Otherwise, a partial record may overwrite or duplicate information on reruns.
   for(const [section,mappings] of [
     ['education',[['Search institution','institution'],['Search discipline','discipline'],['Search degree','degree']]],
     ['experience',[['Enter title','title'],['Search company','company'],['Search industry','industry']]]]){
    const rows=normalized[section];
-   if(!Array.isArray(rows)||rows.length<1){issues.push(section+': no audited records available');continue}
-   if(rows.length>1)issues.push(section+': '+rows.length+' verified records available; only first record mapped in this revision');
+   if(!Array.isArray(rows)||!rows.length){issues.push(section+': no audited records available');continue}
    for(const [placeholder,key] of mappings){
-    if(placeholder.startsWith('Search'))await search(page,placeholder,rows[0][key],done,issues);
-    else await fill(page,placeholder,rows[0][key],done,issues);
+    const val=rows[0][key],field=page.getByPlaceholder(placeholder,{exact:true});
+    if(placeholder.startsWith('Search')){
+     if(!val){issues.push(section+' '+placeholder+': MISSING');continue}
+     const outcome=await selectExactOption(page,field,val);
+     if(outcome.status==='SELECTED')done.push(section+' '+placeholder);
+     else issues.push(section+' '+placeholder+': '+outcome.status);
+    }else{
+     const outcome=await fillUnique(page,field,val);
+     if(outcome.status==='VERIFIED')done.push(section+' '+placeholder);
+     else issues.push(section+' '+placeholder+': '+outcome.status);
+    }
    }
-   issues.push(section+': date ranges and location require manual review');
+   issues.push(section+': '+rows.length+' audited record(s), but Add not clicked: dates/dropdowns need verified selection; subsequent entries pending');
   }
   const verified=verifyResume(job,normalized.resumePdf);
   if(verified.endsWith('.pdf')){
