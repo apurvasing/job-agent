@@ -233,6 +233,102 @@ async function main(){
     console.log('STOPPED BEFORE SUBMISSION; no fields filled in preparation mode.');
     return;
   }
+
+  // Full Kula run: prepare records, then plan all visible rows in one AI request.
+  // This mode never clicks final Submit, Remove, or any unknown control.
+  if(process.argv.includes('--complete-kula')){
+    const audit={mode:'COMPLETE_KULA',rowsAdded:[],filled:[],unresolved:[],errors:[]};
+    const sources={education:Array.isArray(cv.education)?cv.education:[],experience:Array.isArray(cv.experience)?cv.experience:[]};
+    const getCount=async kind=>page.evaluate(k=>new Set([...document.querySelectorAll('input[name]')].map(e=>e.name).filter(n=>n.startsWith('profile.'+k+'[')).map(n=>(n.match(/\[(\d+)\]/)||[])[1]).filter(x=>x!==undefined)).size,kind);
+    for(const kind of ['education','experience']){
+      const wanted=sources[kind].length;
+      if(wanted<1||wanted>12){audit.errors.push({kind,reason:'Unexpected audited CV record count',wanted});continue}
+      for(let i=await getCount(kind);i<wanted;i++){
+        const index=await page.evaluate(k=>{
+          const buttons=[...document.querySelectorAll('button')].filter(b=>b.getClientRects().length&&b.type==='button'&&b.textContent.trim()==='Add');
+          const matches=buttons.map((b,index)=>{
+            const group=b.parentElement?.parentElement;
+            if(!group?.classList.contains('chakra-form-control'))return null;
+            const own=[...group.querySelectorAll('input[name]')].map(e=>e.name);
+            const other=k==='education'?'experience':'education';
+            return own.some(n=>n.startsWith('profile.'+k+'['))&&!own.some(n=>n.startsWith('profile.'+other+'['))?index:null;
+          }).filter(x=>x!==null);
+          return buttons.length===2&&matches.length===1?matches[0]:null;
+        },kind);
+        if(index===null){audit.errors.push({kind,reason:'Add button not uniquely verified'});break}
+        const before=await getCount(kind);
+        await page.getByRole('button',{name:'Add',exact:true}).nth(index).click({timeout:5000});
+        await page.waitForTimeout(400);
+        const after=await getCount(kind);
+        if(after!==before+1){audit.errors.push({kind,reason:'Row count did not increase by one',before,after});break}
+        audit.rowsAdded.push({kind,row:after});
+      }
+    }
+    const snapshot=await page.evaluate(formScan);
+    const response=await new OpenAI({apiKey:process.env.OPENAI_API_KEY}).chat.completions.create({
+      model:MODEL,temperature:0,response_format:{type:'json_object'},
+      messages:[
+        {role:'system',content:'You map one job application to audited CV records. Return JSON {"actions":[{"id":0,"value":"...","confidence":"high","reason":"..."}],"unresolved":[{"id":0,"reason":"..."}]}. Every id refers to the supplied field snapshot. There are multiple education and experience rows. Match row #N ONLY to source array index N-1. Preserve existing filled fields. For autocomplete propose source-backed query text, never fabricate. For dates use ISO YYYY-MM-DD only when source gives exact day, otherwise YYYY-MM if source provides month and year. Never invent day/month. For summaries use only bullets of the matching employment record, max 2000 characters. For salary/notice/location use exact literal values in profile or answers. Do not answer unlabeled Yes/No radios. Do not submit.'},
+        {role:'user',content:JSON.stringify({fields:snapshot,education:sources.education,experience:sources.experience,profile,answers:fs.existsSync(path.join(__dirname,'kula-answers.json'))?read('kula-answers.json'):{}})}
+      ]
+    });
+    const plan=JSON.parse(response.choices[0].message.content);
+    audit.unresolved.push(...(Array.isArray(plan.unresolved)?plan.unresolved:[]));
+    const actions=Array.isArray(plan.actions)?plan.actions:[];
+    for(const action of actions){
+      const field=snapshot.find(f=>f.id===action.id);
+      if(!field||field.filled||field.error||action.confidence!=='high'||typeof action.value!=='string'||!action.value.trim())continue;
+      const loc=page.locator('input,textarea,select').filter({visible:true}).nth(field.id);
+      const identity=await loc.evaluate(e=>({placeholder:e.placeholder||'',type:e.type||e.tagName.toLowerCase()}));
+      if(identity.placeholder!==field.placeholder||identity.type!==field.type){audit.unresolved.push({id:field.id,reason:'Field identity changed'});continue}
+      const match=field.section.match(/^(Education|Experience) #(\d+)$/);
+      const record=match?sources[match[1].toLowerCase()]?.[Number(match[2])-1]:null;
+      if(match&&!record){audit.unresolved.push({id:field.id,reason:'No matching CV record'});continue}
+      const value=action.value.trim();
+      if(field.maxLength&&value.length>field.maxLength){audit.unresolved.push({id:field.id,reason:'Too long'});continue}
+      try{
+        if(field.kind==='autocomplete'){
+          const result=await chooseKulaSuggestion(page,loc,value);
+          if(result.status==='SELECTED')audit.filled.push({id:field.id,section:field.section,field:field.placeholder,value:result.value,status:'VERIFIED_OPTION'});
+          else{
+            await loc.fill('');
+            audit.unresolved.push({id:field.id,reason:'No unique exact dropdown match',options:result.options||[]});
+          }
+        }else if(field.kind==='date'){
+          // React-datepicker accepts text but may reject partial dates. Only enter
+          // an exact date, never invent a day for month-only CV ranges.
+          if(!/^\d{4}-\d{2}-\d{2}$/.test(value)){audit.unresolved.push({id:field.id,reason:'Exact date unavailable; manual calendar selection needed',proposed:value});continue}
+          await loc.fill(value,{timeout:5000});
+          await loc.press('Tab');
+          await page.waitForTimeout(300);
+          const retained=await loc.inputValue();
+          if(!retained||await loc.getAttribute('aria-invalid')==='true')audit.unresolved.push({id:field.id,reason:'Date picker did not verify',retained});
+          else audit.filled.push({id:field.id,section:field.section,field:'Date',value:retained,status:'RETAINED_REVIEW_FORMAT'});
+        }else if(field.kind==='text'){
+          if(field.section===''&&!/^(Enter notice period|Enter current location|Enter first name|Enter last name|Enter email|Add phone number|Enter linkedin url|Enter current salary|Enter expected salary)$/.test(field.placeholder)){audit.unresolved.push({id:field.id,reason:'Global field not approved'});continue}
+          if(!field.section&&/salary|notice period|current location/i.test(field.placeholder)){
+            const key=field.placeholder==='Enter notice period'?/notice/i:field.placeholder==='Enter current location'?/location/i:field.placeholder==='Enter current salary'?/current.*(salary|ctc)/i:/expected.*(salary|ctc)|ectc/i;
+            const data=[profile,fs.existsSync(path.join(__dirname,'kula-answers.json'))?read('kula-answers.json'):{}];
+            const literals=data.flatMap(obj=>Object.entries(obj||{}).filter(([k,v])=>key.test(k)&&typeof v==='string').map(([,v])=>v.trim()));
+            if(!literals.includes(value)){audit.unresolved.push({id:field.id,reason:'Value not an exact profile/answers literal'});continue}
+          }
+          if(field.section&&field.placeholder==='Enter summary'&&value.length>2000){audit.unresolved.push({id:field.id,reason:'Summary exceeds safety length'});continue}
+          await loc.fill(value,{timeout:5000});
+          await loc.blur();
+          if(await loc.inputValue()===value&&await loc.getAttribute('aria-invalid')!=='true')audit.filled.push({id:field.id,section:field.section,field:field.placeholder,status:'RETAINED'});
+          else audit.unresolved.push({id:field.id,reason:'Text failed verification'});
+        }else audit.unresolved.push({id:field.id,reason:'Unsupported control; left untouched'});
+      }catch(e){
+        if(field.kind==='autocomplete')await loc.fill('').catch(()=>{});
+        audit.errors.push({id:field.id,reason:e.message.slice(0,180)});
+      }
+    }
+    audit.finalRows={education:await getCount('education'),experience:await getCount('experience')};
+    audit.invalid=await page.evaluate(()=>[...document.querySelectorAll('input,textarea,select')].filter(e=>e.getClientRects().length&&e.getAttribute('aria-invalid')==='true').map(e=>({name:e.name,placeholder:e.placeholder})));
+    console.log(JSON.stringify(audit,null,2));
+    console.log('STOPPED BEFORE SUBMISSION; review all values before submitting manually.');
+    return;
+  }
   const fields=await page.evaluate(formScan);
   const fieldById=id=>fields.find(f=>f.id===id);
   const liveField=id=>page.locator(schema).filter({visible:true}).nth(id);
