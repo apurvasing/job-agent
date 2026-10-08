@@ -127,7 +127,7 @@ async function main(){
     for(const e of rows){
      let p=e,section='';
      for(let i=0;i<9&&p;i++,p=p.parentElement){
-      const m=(p.innerText||'').match(/(Education|Experience)\\s*#\\s*(\\d+)/i);
+      const m=(p.innerText||'').match(/(Education|Experience)\s*#\s*(\d+)/i);
       if(m&&p.querySelectorAll('input,textarea').length<=16){section=m[1].toLowerCase()+' #'+m[2];break}
      }
      const v=String(e.value||'').trim(),ph=e.placeholder||'';
@@ -173,7 +173,7 @@ async function main(){
    }
    // Ground each critical field in its own audited record, not in a generic career summary.
    if(decision.action==='fill'&&target.section){
-    const match=target.section.match(/(Education|Experience)\\s*#\\s*(\\d+)/i);
+    const match=target.section.match(/(Education|Experience)\s*#\s*(\d+)/i);
     if(!match){console.log('STOP: cannot identify record for',target.placeholder);break}
     const group=match[1].toLowerCase()==='education'?'education':'experience';
     const record=data[group][Number(match[2])-1];
@@ -189,7 +189,7 @@ async function main(){
      if(!location){console.log('STOP: location missing from audited record for',target.section);break}
      decision.value=String(location);
     }
-    if(ph.includes('degree')&&!/master|mba|bachelor|btech|b\\.tech|b\\.e\\.|phd|doctor/i.test(String(record.degree||''))){
+    if(ph.includes('degree')&&!/master|mba|bachelor|btech|b\.tech|b\.e\.|phd|doctor/i.test(String(record.degree||''))){
      console.log('STOP: academic degree cannot be verified for',target.section);break;
     }
     if(ph.includes('summary')||target.tag==='textarea'){
