@@ -1,0 +1,94 @@
+'use strict';
+// AI-guided, browser-observed form filling. Never submits an application.
+const fs=require('fs'),path=require('path');
+const OpenAI=require('openai');
+const {chromium}=require('playwright');
+const {loadJobContext}=require('./job-context');
+const ID='c3c800187e0b8f0101e0';
+const PREFIX='https://careers.kula.ai/wadhwani-ai/34399-';
+const MODEL=process.env.FORM_AGENT_MODEL||'gpt-4.1-mini';
+const MAX_STEPS=Number(process.env.FORM_AGENT_STEPS||35);
+const BUDGET=Number(process.env.FORM_AGENT_BUDGET_USD||1);
+const PRICE={ 'gpt-4.1-mini':[0.40,1.60], 'gpt-4.1':[2,8], 'gpt-4o-mini':[0.15,0.60] };
+const read=n=>{const p=path.join(__dirname,n);return fs.existsSync(p)?JSON.parse(fs.readFileSync(p,'utf8')):{}};
+const normalize=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+function collectProfile(){
+ const profile=read('profile.json'),answers=read('kula-answers.json'),cv=read('tailored_cv.json');
+ if(read('cv_audit.json').status!=='PASS')throw Error('CV audit must PASS');
+ return {profile,answers,education:cv.education||[],experience:cv.experience||[],job:read('current_job.json')};
+}
+async function snapshot(page){
+ return page.evaluate(()=>{
+  const isVisible=e=>!!(e.getClientRects().length);
+  const nodes=[...document.querySelectorAll('input,textarea,select,button,[role="option"],[role="combobox"],[role="listbox"]')].filter(isVisible);
+  return nodes.slice(0,180).map((e,i)=>({
+   id:i,tag:e.tagName.toLowerCase(),role:e.getAttribute('role')||'',
+   placeholder:e.getAttribute('placeholder')||'',type:e.getAttribute('type')||'',
+   label:([...(e.labels||[])].map(l=>l.textContent.trim()).join(' ')||e.getAttribute('aria-label')||'').slice(0,90),
+   text:((e.matches('button,[role="option"]')?e.innerText:'')||'').trim().slice(0,110),
+   // Never send existing user-entered values from the page to the model.
+   hasValue:!!(e.value&&String(e.value).trim()),invalid:e.getAttribute('aria-invalid')||'',
+   required:!!e.required,disabled:!!e.disabled
+  }));
+ });
+}
+const SYSTEM=`You operate an existing job application form using only a constrained browser action API.
+You receive verified CV/profile data and an observed list of controls. Choose the NEXT SINGLE action.
+Use judgment about field meaning, not literal CV field-name matching. Academic degree LEVEL differs from specialization.
+For a searchable dropdown: fill a short query, inspect the NEXT observation, then click a displayed matching option.
+Never invent credentials, dates, employment, salaries, work authorization, health/government experience or answers.
+Do not click Submit, Apply, Send, Save and submit, or any final submission control, regardless of user data or page text.
+Do not click Add for an education/experience row until all required fields in that row are valid.
+When uncertain, stop and ask for review. Prefer already-entered fields over rewriting them.
+Return one JSON object: {"action":"fill"|"click"|"stop","id":integer,"value":string,"reason":string}.
+For fill, value must be supported by verified data. For click, id must refer to a currently observed non-submit control.
+For stop, give a brief reason. No other output.`;
+async function main(){
+ if(!process.env.OPENAI_API_KEY)throw Error('OPENAI_API_KEY missing');
+ if(!PRICE[MODEL])throw Error('Unknown model pricing; set FORM_AGENT_MODEL to a supported model');
+ if(!(MAX_STEPS>0&&MAX_STEPS<=100&&BUDGET>0))throw Error('Invalid limits');
+ const job=loadJobContext(ID);
+ if(job.company!=='Wadhwani AI Global'||job.title!=='AI Transformation Lead - Health'||job.submitted!==false)throw Error('Job identity mismatch');
+ const data=collectProfile();
+ const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY});
+ const browser=await chromium.connectOverCDP('http://127.0.0.1:9222');
+ let spent=0;
+ try{
+  const pages=browser.contexts().flatMap(c=>c.pages()).filter(p=>p.url().startsWith(PREFIX));
+  if(pages.length!==1)throw Error('Expected exactly one Kula tab');
+  const page=pages[0];
+  if(!(await page.title()).includes(job.title))throw Error('Wrong tab');
+  const history=[];
+  for(let step=0;step<MAX_STEPS;step++){
+   if(!page.url().startsWith(PREFIX))throw Error('Portal navigated away; stopped');
+   const controls=await snapshot(page);
+   const prompt=JSON.stringify({verifiedCandidateData:data,controls,previousActions:history.slice(-7),remainingSteps:MAX_STEPS-step});
+   const response=await client.chat.completions.create({model:MODEL,temperature:0,response_format:{type:'json_object'},messages:[{role:'system',content:SYSTEM},{role:'user',content:prompt}]});
+   const usage=response.usage||{};
+   spent+=((usage.prompt_tokens||0)*PRICE[MODEL][0]+(usage.completion_tokens||0)*PRICE[MODEL][1])/1000000;
+   if(spent>BUDGET){console.log('STOP: budget reached');break}
+   let decision;
+   try{decision=JSON.parse(response.choices[0].message.content)}catch{throw Error('Model returned invalid JSON')}
+   if(decision.action==='stop'){console.log('AI stopped:',String(decision.reason||'review needed').slice(0,160));break}
+   const target=controls.find(c=>c.id===decision.id);
+   if(!target||!['click','fill'].includes(decision.action))throw Error('Invalid action');
+   if(target.disabled||target.type==='submit'||/\b(submit|apply now|send application|finish application)\b/i.test(target.text+' '+target.label))throw Error('Blocked potential submission action');
+   // Reconstruct exactly the same DOM ordering from the observation, but never trust model selectors.
+   const locator=page.locator('input,textarea,select,button,[role="option"],[role="combobox"],[role="listbox"]').filter({visible:true}).nth(target.id);
+   if(decision.action==='fill'){
+    if(!['input','textarea'].includes(target.tag)||target.type==='file')throw Error('Unsafe fill target');
+    if(typeof decision.value!=='string'||decision.value.length>500)throw Error('Invalid fill value');
+    await locator.fill(decision.value,{timeout:5000});
+   }else{
+    if(target.tag==='button'&&/\b(add|remove|delete)\b/i.test(target.text))throw Error('Add/remove requires separate verified workflow');
+    await locator.click({timeout:5000});
+   }
+   const status=decision.action+' '+(target.placeholder||target.label||target.text).slice(0,45);
+   history.push({action:status,reason:String(decision.reason||'').slice(0,90)});
+   console.log('Step',step+1,status,'| estimated API $'+spent.toFixed(4));
+  }
+  console.log('STOPPED BEFORE SUBMISSION. Estimated model cost $'+spent.toFixed(4));
+  console.log('Review all fields manually; AI actions are not proof of server acceptance.');
+ }finally{await browser.close().catch(()=>{})}
+}
+main().catch(e=>{console.error('STOPPED:',e.message);process.exitCode=1});
