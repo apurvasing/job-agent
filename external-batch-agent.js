@@ -34,6 +34,9 @@ async function main(){
   if(pages.length!==1)throw Error('Expected exactly one Kula tab');
   const page=pages[0];
   const fields=await page.evaluate(formScan);
+  const fieldById=id=>fields.find(f=>f.id===id);
+  const liveField=id=>page.locator(schema).filter({visible:true}).nth(id);
+  const pending=[];
   if(process.argv.includes('--scan-only')){console.log(JSON.stringify({mode:'SCAN_ONLY',fieldCount:fields.length,fields},null,2));return}
   const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY});
   const response=await client.chat.completions.create({model:MODEL,temperature:0,response_format:{type:'json_object'},messages:[
@@ -53,7 +56,8 @@ async function main(){
    const f=fields.find(x=>x.id===a.id);
    if(!f||f.filled||f.error||a.confidence!=='high'||typeof a.value!=='string'||!a.value.trim())continue;
    // Until record and autocomplete handlers are verified, write only unambiguous contact fields.
-   if(![1,2,3,4,5,22,23,24,25].includes(f.id)){unresolved.push({id:a.id,reason:'Requires record-aware or specialized handler'});continue}
+   if(![1,2,3,4,5,10,13,17,22,23,24,25].includes(f.id)){unresolved.push({id:a.id,reason:'Requires specialized handler'});continue}
+   if([10,13,17].includes(f.id)&&(!/^((Education|Experience) #1)$/.test(f.section)||a.value.length>250&&f.id!==13)){unresolved.push({id:a.id,reason:'Record identity or length not verified'});continue}
    if(f.type==='file'||f.type==='hidden'||f.type==='checkbox'||f.type==='radio'||f.options.length||/search |select |date/i.test(f.placeholder)||/location|city|state|country/i.test(f.placeholder+' '+f.label)){unresolved.push({id:a.id,reason:'Requires verified selection'});continue}
    let value=a.value;
    if(/phone|mobile/i.test(f.placeholder+' '+f.label)){
@@ -73,7 +77,9 @@ async function main(){
    }
    if(f.maxLength&&value.length>f.maxLength){unresolved.push({id:a.id,reason:'Exceeds character limit'});continue}
    if(!dryRun){
-    const loc=page.locator(schema).filter({visible:true}).nth(f.id);
+    const loc=liveField(f.id);
+    const identity=await loc.evaluate(e=>({placeholder:e.placeholder||'',type:e.type||'',tag:e.tagName.toLowerCase()}));
+    if(identity.placeholder!==f.placeholder||identity.type!==f.type){unresolved.push({id:a.id,reason:'Field identity changed during run'});continue}
     await loc.fill(value,{timeout:5000});
     const retained=await loc.inputValue();
     if((f.id===4?retained.replace(/\D/g,'').replace(/^91(?=\d{10}$)/,''):retained)!==value){unresolved.push({id:a.id,reason:'Value not retained (verify phone widget formatting)'});continue}
@@ -81,6 +87,25 @@ async function main(){
     if(await loc.getAttribute('aria-invalid')==='true'){unresolved.push({id:a.id,reason:'Validation rejected field'});continue}
    }
    filled.push({id:f.id,section:f.section,field:f.placeholder||f.label});
+  }
+  // Capture observed autocomplete choices for a single, later resolver pass.
+  // Never click an option until the exact option text is verified against the intended value.
+  const suggestionReport=[];
+  for(const a of actions.filter(a=>a.confidence==='high'&&typeof a.value==='string')){
+    const f=fieldById(a.id);
+    if(!f||f.kind!=='autocomplete'||f.filled||f.error)continue;
+    const loc=liveField(f.id);
+    try{
+      await loc.fill(a.value.slice(0,100),{timeout:4000});
+      await page.waitForTimeout(350);
+      const options=await page.locator('[role="option"],[role="listbox"] li,[cmdk-item]').filter({visible:true}).allTextContents();
+      suggestionReport.push({id:f.id,section:f.section,query:a.value,options:options.map(x=>x.trim()).filter(Boolean).slice(0,12)});
+      await loc.fill('',{timeout:4000});
+      await loc.blur();
+    }catch(e){
+      suggestionReport.push({id:f.id,section:f.section,query:a.value,error:e.message.slice(0,150)});
+      await loc.fill('').catch(()=>{});
+    }
   }
   if(resumeField&&!resumeField.filled){
     if(!resumeReady)unresolved.push({id:resumeField.id,reason:'Audited resume PDF missing locally or empty'});
@@ -97,8 +122,8 @@ async function main(){
   const fieldReport=fields.map(f=>({id:f.id,section:f.section,field:f.placeholder||f.label,type:f.type,kind:f.kind,filled:f.filled,error:f.error,maxLength:f.maxLength}));
   const unresolvedWithTypes=unresolved.map(u=>({...u,kind:fields.find(f=>f.id===u.id)?.kind||'unknown'}));
   const errors=await page.evaluate(()=>[...document.querySelectorAll('input,textarea,select')].filter(e=>e.getClientRects().length).map((e,i)=>({id:i,invalid:e.getAttribute('aria-invalid')==='true'})).filter(x=>x.invalid));
-  console.log(JSON.stringify({mode:dryRun?'PREVIEW':'FILL',fieldCount:fields.length,fields:fieldReport,planned:actions.length,filled,unresolved:unresolvedWithTypes,errors,estimatedTokens:response.usage?.total_tokens||0},null,2));
-  console.log('STOPPED BEFORE SUBMISSION; only directly verified plain text fields may be filled; dropdowns and repeated records require verified follow-up.');
+  console.log(JSON.stringify({mode:dryRun?'PREVIEW':'FILL',fieldCount:fields.length,fields:fieldReport,planned:actions.length,filled,suggestionReport,unresolved:unresolvedWithTypes,errors,estimatedTokens:response.usage?.total_tokens||0},null,2));
+  console.log('STOPPED BEFORE SUBMISSION; observed autocomplete suggestions are diagnostic only; dates and repeaters untouched.');
  }finally{await browser.close().catch(()=>{})}
 }
 main().catch(e=>{console.error('STOPPED:',e.message);process.exitCode=1});
