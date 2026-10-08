@@ -102,7 +102,11 @@ async function main(){
   const resumeField=fields.find(f=>f.kind==='upload'&&/resume/i.test(f.label));
   const resumeReady=fs.existsSync(resumePath)&&fs.statSync(resumePath).size>1000;
   const dryRun=!process.argv.includes('--fill');
-  if(!dryRun && fields.some(f=>f.error))throw Error('Existing form errors; refusing automatic filling');
+  if(!dryRun && fields.some(f=>f.error)){
+    const invalidFields=fields.filter(f=>f.error).map(f=>({id:f.id,section:f.section,field:f.placeholder||f.label}));
+    console.log(JSON.stringify({mode:'BLOCKED_BY_VALIDATION',invalidFields,action:'Correct these existing fields using a valid Kula suggestion, then rerun. Other values remain untouched.'},null,2));
+    return;
+  }
   for(const a of actions){
    const f=fields.find(x=>x.id===a.id);
    if(!f||f.filled||f.error||a.confidence!=='high'||typeof a.value!=='string'||!a.value.trim())continue;
