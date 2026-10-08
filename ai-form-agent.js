@@ -157,10 +157,27 @@ async function main(){
     }
     const maxLength=Number(await locator.getAttribute('maxlength'));
     if(maxLength>0&&decision.value.length>maxLength){
-     console.log('STOP: AI answer exceeds field limit:',target.placeholder||target.label,
-      '| generated:',decision.value.length,'| maximum:',maxLength,
-      '| requires AI rewrite (not silent truncation)');
-     break;
+     console.log('AI rewriting overlong answer:',target.placeholder||target.label,
+      '| generated:',decision.value.length,'| maximum:',maxLength);
+     const original=decision.value;
+     let corrected=null;
+     for(let rewriteAttempt=0;rewriteAttempt<2;rewriteAttempt++){
+      const revision=await client.chat.completions.create({
+       model:MODEL,temperature:0,response_format:{type:'json_object'},
+       messages:[
+        {role:'system',content:'Rewrite the provided job application field answer to fit the maximum character count. Preserve only supported facts; do not add, exaggerate, or infer experience, achievements, qualifications, dates, metrics, or employers. Preserve the meaning of the original, prioritize important details, use complete grammatical sentences. Return JSON only: {"value":"..."}. Do not include markdown.'},
+        {role:'user',content:JSON.stringify({field:target.placeholder||target.label,maximumCharacters:maxLength,answer:original,verifiedEducation:data.education,verifiedExperience:data.experience})}
+       ]
+      });
+      charge(revision.usage||{});
+      if(spent>BUDGET){console.log('STOP: budget reached during rewrite');break}
+      let candidate;
+      try{candidate=JSON.parse(revision.choices[0].message.content).value}catch{}
+      if(typeof candidate==='string'&&candidate.trim()&&candidate.length<=maxLength){corrected=candidate;break}
+     }
+     if(!corrected){console.log('STOP: AI could not produce a valid answer within field limit');break}
+     decision.value=corrected;
+     console.log('AI rewrite accepted for field:',target.placeholder||target.label,'| length:',corrected.length);
     }
     await locator.fill(decision.value,{timeout:5000});
     attempted.add(target.placeholder+'|'+target.label+'|'+target.id);
