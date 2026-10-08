@@ -46,6 +46,24 @@ async function main(){
  for(const [target,keys] of Object.entries({email:['emailAddress'],phone:['phoneNumber','mobile'],linkedin:['linkedinUrl','linkedInUrl','linkedinURL']})){
   if(!values[target])for(const k of keys){if(contact[k]||profile[k]){values[target]=contact[k]||profile[k];break}}
  }
+ // Resolve contact details from nested profile structures without logging values.
+ function findContact(node,aliases,depth=0){
+  if(!node||typeof node!=='object'||depth>4)return '';
+  for(const [key,value] of Object.entries(node)){
+   const canonical=key.toLowerCase().replace(/[^a-z0-9]/g,'');
+   if(aliases.includes(canonical)&&typeof value==='string'&&value.trim())return value.trim();
+  }
+  for(const value of Object.values(node)){
+   if(value&&typeof value==='object'&&!Array.isArray(value)){
+    const found=findContact(value,aliases,depth+1);if(found)return found;
+   }
+  }
+  return '';
+ }
+ const aliases={email:['email','emailaddress','personalemail'],phone:['phone','phonenumber','mobile','mobilenumber','contactnumber'],linkedin:['linkedin','linkedinurl','linkedinprofile','linkedinprofileurl']};
+ for(const [key,names] of Object.entries(aliases)){
+  if(!values[key])values[key]=findContact(profile,names)||findContact(raw,names);
+ }
  const normalized={...details};
  const tailored=local('tailored_cv.json');
  // Tailored records were fact-checked against the local master CV during existing pipeline.
