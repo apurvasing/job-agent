@@ -44,6 +44,9 @@ async function main(){
   const unresolved=Array.isArray(plan.unresolved)?plan.unresolved:[];
   const actions=Array.isArray(plan.actions)?plan.actions:[];
   const filled=[];
+  const resumePath=path.join(__dirname,'CV','Wadhwani_AI_Global','AI_Transformation_Lead_Health','Apurva_Singh_CV.pdf');
+  const resumeField=fields.find(f=>f.kind==='upload'&&/resume/i.test(f.label));
+  const resumeReady=fs.existsSync(resumePath)&&fs.statSync(resumePath).size>1000;
   const dryRun=!process.argv.includes('--fill');
   if(!dryRun && fields.some(f=>f.error))throw Error('Existing form errors; refusing automatic filling');
   for(const a of actions){
@@ -73,11 +76,23 @@ async function main(){
     const loc=page.locator(schema).filter({visible:true}).nth(f.id);
     await loc.fill(value,{timeout:5000});
     const retained=await loc.inputValue();
-    if((f.id===4?retained.replace(/\\D/g,'').replace(/^91(?=\\d{10}$)/,''):retained)!==value){unresolved.push({id:a.id,reason:'Value not retained (verify phone widget formatting)'});continue}
+    if((f.id===4?retained.replace(/\D/g,'').replace(/^91(?=\d{10}$)/,''):retained)!==value){unresolved.push({id:a.id,reason:'Value not retained (verify phone widget formatting)'});continue}
     await loc.blur();
     if(await loc.getAttribute('aria-invalid')==='true'){unresolved.push({id:a.id,reason:'Validation rejected field'});continue}
    }
    filled.push({id:f.id,section:f.section,field:f.placeholder||f.label});
+  }
+  if(resumeField&&!resumeField.filled){
+    if(!resumeReady)unresolved.push({id:resumeField.id,reason:'Audited resume PDF missing locally or empty'});
+    else if(!dryRun){
+      // Use the scan's exact visible control index; never guess which file input is the resume.
+      const loc=page.locator(schema).filter({visible:true}).nth(resumeField.id);
+      if(await loc.getAttribute('type')!=='file')throw Error('Resume field identity changed');
+      await loc.setInputFiles(resumePath,{timeout:10000});
+      const files=await loc.evaluate(e=>[...(e.files||[])].map(f=>f.name));
+      if(files.length===1&&files[0]===path.basename(resumePath))filled.push({id:resumeField.id,field:'Resume',status:'SELECTED_LOCALLY_NOT_SERVER_VERIFIED'});
+      else unresolved.push({id:resumeField.id,reason:'Resume file selection not verified'});
+    }
   }
   const fieldReport=fields.map(f=>({id:f.id,section:f.section,field:f.placeholder||f.label,type:f.type,kind:f.kind,filled:f.filled,error:f.error,maxLength:f.maxLength}));
   const unresolvedWithTypes=unresolved.map(u=>({...u,kind:fields.find(f=>f.id===u.id)?.kind||'unknown'}));
