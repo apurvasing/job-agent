@@ -1,0 +1,90 @@
+'use strict';
+// Continue the saved Kula application; final submission is never performed.
+const fs=require('fs'),path=require('path');
+const {chromium}=require('playwright');
+const {loadJobContext,saveJobContext,bindPortal}=require('./job-context');
+const {writeReview}=require('./final-review');
+const {fillUnique,selectExactOption,uploadUniqueResume}=require('./ats-fields');
+const ID='c3c800187e0b8f0101e0';
+const PREFIX='https://careers.kula.ai/wadhwani-ai/34399-';
+function local(name){const p=path.join(__dirname,name);return fs.existsSync(p)?JSON.parse(fs.readFileSync(p,'utf8')):{}}
+async function appTab(page){
+ const target=page.getByPlaceholder('Enter first name',{exact:true});
+ if(await target.isVisible().catch(()=>false))return;
+ const loc=page.getByText('Application form',{exact:true});
+ for(let i=0;i<await loc.count();i++){if(await loc.nth(i).isVisible().catch(()=>false)){await loc.nth(i).click({timeout:4000});break}}
+ await target.waitFor({state:'visible',timeout:6000});
+}
+async function fill(page,placeholder,value,done,issues){
+ const result=await fillUnique(page,page.getByPlaceholder(placeholder,{exact:true}),value);
+ if(result.status==='VERIFIED')done.push(placeholder);else issues.push(placeholder+': '+result.status);
+}
+async function search(page,placeholder,value,done,issues){
+ const result=await selectExactOption(page,page.getByPlaceholder(placeholder,{exact:true}),value);
+ if(result.status==='SELECTED')done.push(placeholder);else issues.push(placeholder+': '+result.status);
+}
+function verifyResume(job,pdf){
+ if(!pdf||typeof pdf!=='string')return 'No PDF path supplied';
+ const full=path.resolve(__dirname,pdf);
+ if(!full.startsWith(__dirname+path.sep)||!full.toLowerCase().endsWith('.pdf')||!fs.existsSync(full))return 'PDF must exist within project';
+ const audit=local('cv_audit.json'),tailored=local('tailored_cv.json');
+ if(audit.status!=='PASS')return 'Factual audit not PASS';
+ if(String(tailored.target?.company||'').toLowerCase()!==job.company.toLowerCase()||
+    String(tailored.target?.role||'').toLowerCase()!==job.title.toLowerCase())return 'Tailored CV job mismatch';
+ if(fs.statSync(full).mtimeMs<fs.statSync(path.join(__dirname,'cv_audit.json')).mtimeMs)return 'PDF older than its audit';
+ return full;
+}
+async function main(){
+ const action=process.argv[2]||'--inspect';
+ if(!['--inspect','--fill'].includes(action))throw Error('Usage: node kula-finish.js --inspect or --fill');
+ let job=loadJobContext(ID);
+ if(job.sourceJobId!=='4460007638'||job.company!=='Wadhwani AI Global'||job.title!=='AI Transformation Lead - Health')throw Error('Saved job mismatch');
+ const values=local('kula-answers.json'),details=local('kula-details.json');
+ const browser=await chromium.connectOverCDP('http://127.0.0.1:9222',{timeout:8000});
+ try{
+  const pages=browser.contexts().flatMap(c=>c.pages()).filter(p=>p.url().startsWith(PREFIX));
+  if(pages.length!==1)throw Error('Expected exactly one matching Kula tab; found '+pages.length);
+  const page=pages[0];
+  const title=await page.title();
+  if(!title.includes(job.title)||!title.includes(job.company))throw Error('Portal title/company mismatch');
+  await appTab(page);
+  console.log('Confirmed contact keys:', ['email','phone','linkedin'].filter(k=>values[k]).join(', ')||'none');
+  console.log('Structured records supplied:',Array.isArray(details.education)?details.education.length:0,'education,',Array.isArray(details.experience)?details.experience.length:0,'experience');
+  if(action==='--inspect'){console.log('No changes in inspect mode.');return}
+  const done=[],issues=[];
+  for(const [placeholder,key] of [['Enter email','email'],['Add phone number','phone'],['Enter linkedin url','linkedin']])
+   await fill(page,placeholder,values[key],done,issues);
+  // Only an unambiguous single record per section is automated in this Kula revision.
+  for(const [section,mappings] of [
+    ['education',[['Search institution','institution'],['Search discipline','discipline'],['Search degree','degree']]],
+    ['experience',[['Enter title','title'],['Search company','company'],['Search industry','industry']]]]){
+   const rows=details[section];
+   if(!Array.isArray(rows)||rows.length!==1){issues.push(section+': verified single record missing; review all records manually');continue}
+   for(const [placeholder,key] of mappings){
+    if(placeholder.startsWith('Search'))await search(page,placeholder,rows[0][key],done,issues);
+    else await fill(page,placeholder,rows[0][key],done,issues);
+   }
+   issues.push(section+': date ranges and location require manual review');
+  }
+  const verified=verifyResume(job,details.resumePdf);
+  if(verified.endsWith('.pdf')){
+   const outcome=await uploadUniqueResume(page,verified);
+   if(outcome.status==='INPUT_VERIFIED_SERVER_UNCONFIRMED'){
+    done.push('Resume input='+outcome.name);
+    job.upload={status:outcome.status,filename:outcome.name,bytes:outcome.size};
+    issues.push('Resume: browser input verified; server acceptance unverified');
+   }else issues.push('Resume: '+outcome.status);
+  }else issues.push('Resume: '+verified);
+  issues.push('Free-text answers: manual review required');
+  const prior=(job.validation?.filled||[]).filter(v=>typeof v==='string');
+  job=bindPortal(job,page.url());
+  job.validation={status:'PENDING',filled:[...new Set([...prior,...done])]};
+  job.unresolved=issues;
+  saveJobContext(job);
+  console.log('Newly verified:',done.join(' | ')||'none');
+  console.log('Remaining:',issues.join(' | '));
+  writeReview(ID);
+  console.log('Stopped before submission.');
+ }finally{await browser.close().catch(()=>{})}
+}
+if(require.main===module)main().catch(e=>{console.error('STOPPED:',e.message);process.exitCode=1});
