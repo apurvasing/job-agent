@@ -65,7 +65,9 @@ async function main(){
   for(let step=0;step<MAX_STEPS;step++){
    if(!page.url().startsWith(PREFIX))throw Error('Portal navigated away; stopped');
    const controls=await snapshot(page);
-   const prompt=JSON.stringify({verifiedCandidateData:data,controls,previousActions:history.slice(-7),remainingSteps:MAX_STEPS-step});
+   // The model may only target blank controls; retain original ids for safe action mapping.
+   const actionable=controls.filter(c=>!c.disabled && !(c.hasValue && ['input','textarea','select'].includes(c.tag)) && !attempted.has(c.placeholder+'|'+c.label+'|'+c.id));
+   const prompt=JSON.stringify({verifiedCandidateData:data,controls:actionable,alreadyFilled:controls.filter(c=>c.hasValue).map(c=>({id:c.id,placeholder:c.placeholder,label:c.label})),previousActions:history.slice(-7),remainingSteps:MAX_STEPS-step});
    const response=await client.chat.completions.create({model:MODEL,temperature:0,response_format:{type:'json_object'},messages:[{role:'system',content:SYSTEM},{role:'user',content:prompt}]});
    const usage=response.usage||{};
    spent+=((usage.prompt_tokens||0)*PRICE[MODEL][0]+(usage.completion_tokens||0)*PRICE[MODEL][1])/1000000;
@@ -74,7 +76,7 @@ async function main(){
    try{decision=JSON.parse(response.choices[0].message.content)}catch{throw Error('Model returned invalid JSON')}
    if(decision.action==='stop'){console.log('AI stopped:',String(decision.reason||'review needed').slice(0,160));break}
    const target=controls.find(c=>c.id===decision.id);
-   if(!target||!['click','fill'].includes(decision.action))throw Error('Invalid action');
+   if(!target||!actionable.some(c=>c.id===decision.id)||!['click','fill'].includes(decision.action))throw Error('Invalid action');
    if(decision.action==='fill'&&(target.hasValue||attempted.has(target.placeholder+'|'+target.label+'|'+target.id))){console.log('STOP: AI attempted to refill an existing/attempted field:',target.placeholder||target.label);break}
    if(target.disabled||target.type==='submit'||/\b(submit|apply now|send application|finish application)\b/i.test(target.text+' '+target.label))throw Error('Blocked potential submission action');
    // Reconstruct exactly the same DOM ordering from the observation, but never trust model selectors.
