@@ -159,21 +159,24 @@ async function main(){
     if(maxLength>0&&decision.value.length>maxLength){
      console.log('AI rewriting overlong answer:',target.placeholder||target.label,
       '| generated:',decision.value.length,'| maximum:',maxLength);
-     const original=decision.value;
+     let source=decision.value;
      let corrected=null;
-     for(let rewriteAttempt=0;rewriteAttempt<2;rewriteAttempt++){
+     for(let rewriteAttempt=0;rewriteAttempt<3;rewriteAttempt++){
       const revision=await client.chat.completions.create({
        model:MODEL,temperature:0,response_format:{type:'json_object'},
        messages:[
-        {role:'system',content:'Rewrite the provided job application field answer to fit the maximum character count. Preserve only supported facts; do not add, exaggerate, or infer experience, achievements, qualifications, dates, metrics, or employers. Preserve the meaning of the original, prioritize important details, use complete grammatical sentences. Return JSON only: {"value":"..."}. Do not include markdown.'},
-        {role:'user',content:JSON.stringify({field:target.placeholder||target.label,maximumCharacters:maxLength,answer:original,verifiedEducation:data.education,verifiedExperience:data.experience})}
+        {role:'system',content:'You are a strict concise editor, NOT a general writer. Reduce the answer to AT MOST the requested targetCharacters, ideally 10-20 fewer. Drop secondary details instead of rewriting expansively. Keep only supported facts; never add claims, credentials, dates, metrics, or employers. Use complete sentences, no bullet points. Return JSON only: {"value":"..."}. Do not include markdown.'},
+        {role:'user',content:JSON.stringify({field:target.placeholder||target.label,targetCharacters:Math.max(20,Math.floor(maxLength*0.7)-rewriteAttempt*20),hardMaximum:maxLength,answer:source})}
        ]
       });
       charge(revision.usage||{});
       if(spent>BUDGET){console.log('STOP: budget reached during rewrite');break}
       let candidate;
       try{candidate=JSON.parse(revision.choices[0].message.content).value}catch{}
-      if(typeof candidate==='string'&&candidate.trim()&&candidate.length<=maxLength){corrected=candidate;break}
+      if(typeof candidate==='string'&&candidate.trim()){
+       if(candidate.length<=maxLength){corrected=candidate;break}
+       source=candidate;
+      }
      }
      if(!corrected){console.log('STOP: AI could not produce a valid answer within field limit');break}
      decision.value=corrected;
