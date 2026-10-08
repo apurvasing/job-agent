@@ -141,6 +141,27 @@ async function main(){
     console.log('STOPPED BEFORE SUBMISSION');
     return;
   }
+  // Read-only structural inspection for repeating sections and calendar widgets.
+  // Never clicks Add, date, or Submit; safe to run on a partially completed form.
+  if(process.argv.includes('--inspect-structure')){
+    const report=await page.evaluate(()=>{
+      const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
+      const controls=[...document.querySelectorAll('button,[role="button"],input[placeholder="Select date"]')].filter(visible);
+      const buttons=controls.filter(e=>e.matches('button,[role="button"]')).map(e=>({
+        tag:e.tagName,role:e.getAttribute('role'),text:(e.innerText||e.getAttribute('aria-label')||'').trim().slice(0,120),
+        type:e.getAttribute('type'),title:e.getAttribute('title'),html:e.outerHTML.slice(0,450)
+      })).filter(x=>/add|education|experience|date|calendar|month|year|today|next|previous/i.test([x.text,x.title,x.html].join(' '))).slice(0,60);
+      const dates=controls.filter(e=>e.matches('input[placeholder="Select date"]')).map(e=>({
+        name:e.name,value:e.value,readOnly:e.readOnly,outer:e.outerHTML.slice(0,700),
+        parent:e.parentElement?.outerHTML.slice(0,1000)
+      }));
+      const rows=[...document.querySelectorAll('input[name]')].filter(visible).map(e=>e.name).filter(n=>/^profile\.(education|experience)\[\d+\]\./.test(n));
+      return {buttons,dates,rows};
+    });
+    console.log(JSON.stringify({mode:'STRUCTURE_INSPECTION',report},null,2));
+    console.log('STOPPED BEFORE SUBMISSION; inspection only, no controls clicked.');
+    return;
+  }
   const fields=await page.evaluate(formScan);
   const fieldById=id=>fields.find(f=>f.id===id);
   const liveField=id=>page.locator(schema).filter({visible:true}).nth(id);
