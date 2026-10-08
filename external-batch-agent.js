@@ -324,12 +324,13 @@ async function main(){
       }
     }
     // Report the actual post-run state, not just the AI's suggestions.
-    audit.fieldStatus=await page.evaluate(scan=>{
-      const fields=scan();
-      return {total:fields.length,filled:fields.filter(f=>f.filled).length,
-        missing:fields.filter(f=>!f.filled&&!['upload','radio'].includes(f.kind)).map(f=>({id:f.id,section:f.section,label:f.label,placeholder:f.placeholder,kind:f.kind,required:f.required})),
-        invalid:fields.filter(f=>f.error).map(f=>({id:f.id,section:f.section,label:f.label}))};
-    },formScan);
+    const finalFields=await page.evaluate(formScan);
+    audit.fieldStatus={
+      total:finalFields.length,
+      filled:finalFields.filter(f=>f.filled).length,
+      missing:finalFields.filter(f=>!f.filled&&!['upload','radio'].includes(f.kind)).map(f=>({id:f.id,section:f.section,label:f.label,placeholder:f.placeholder,kind:f.kind,required:f.required})),
+      invalid:finalFields.filter(f=>f.error).map(f=>({id:f.id,section:f.section,label:f.label}))
+    };
     audit.finalRows={education:await getCount('education'),experience:await getCount('experience')};
     audit.invalid=await page.evaluate(()=>[...document.querySelectorAll('input,textarea,select')].filter(e=>e.getClientRects().length&&e.getAttribute('aria-invalid')==='true').map(e=>({name:e.name,placeholder:e.placeholder})));
     console.log(JSON.stringify(audit,null,2));
