@@ -33,6 +33,31 @@ async function main(){
   const pages=browser.contexts().flatMap(c=>c.pages()).filter(p=>p.url().startsWith(PREFIX));
   if(pages.length!==1)throw Error('Expected exactly one Kula tab');
   const page=pages[0];
+  // One-field, non-destructive autocomplete popup inspection.
+  // Uses a previously empty field, and restores its original value without blurring.
+  if(process.argv.includes('--probe-autocomplete')){
+    const target=page.locator('input[name="profile.education[0].institution"]');
+    if(await target.count()!==1)throw Error('Expected one education institution input');
+    const original=await target.inputValue();
+    if(original.trim())throw Error('Probe requires an empty institution field; no changes made');
+    await target.focus();
+    await target.fill('Indian Institute',{timeout:5000});
+    await page.waitForTimeout(1100);
+    const report=await page.evaluate(()=>{
+      const input=document.querySelector('input[name="profile.education[0].institution"]');
+      const visible=e=>!!e.getClientRects().length;
+      const nodes=[...document.querySelectorAll('body *')].filter(e=>visible(e)&&(
+        e.getAttribute('role')==='option'||e.getAttribute('role')==='listbox'||
+        /popover|dropdown|suggest|autocomplete|combobox/i.test(String(e.className||''))
+      )).filter(e=>(e.innerText||'').trim().length<1200);
+      return {input:{name:input?.name,busy:input?.getAttribute('aria-busy'),invalid:input?.getAttribute('aria-invalid')},
+        candidates:nodes.slice(-35).map(e=>({tag:e.tagName,role:e.getAttribute('role'),className:String(e.className||'').slice(0,140),text:(e.innerText||'').trim().slice(0,300),html:e.outerHTML.slice(0,500)}))};
+    });
+    await target.fill(original,{timeout:5000});
+    console.log(JSON.stringify({mode:'AUTOCOMPLETE_PROBE',restored:await target.inputValue()===original,report},null,2));
+    console.log('STOPPED BEFORE SUBMISSION; no option clicked');
+    return;
+  }
   const fields=await page.evaluate(formScan);
   const fieldById=id=>fields.find(f=>f.id===id);
   const liveField=id=>page.locator(schema).filter({visible:true}).nth(id);
