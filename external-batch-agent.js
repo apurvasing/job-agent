@@ -163,6 +163,26 @@ async function main(){
     return;
   }
 
+  // Diagnose the two Add buttons without interacting with them.
+  if(process.argv.includes('--inspect-add-buttons')){
+    const report=await page.evaluate(()=>{
+      const visible=e=>e.getClientRects().length>0;
+      const buttons=[...document.querySelectorAll('button')].filter(b=>visible(b)&&b.getAttribute('type')==='button'&&b.textContent.trim()==='Add');
+      const locations=buttons.map((b,i)=>{
+        const ancestry=[];let p=b;
+        for(let d=0;d<7&&p;d++,p=p.parentElement){
+          const names=[...p.querySelectorAll('input[name^="profile.education["],input[name^="profile.experience["]')].map(e=>e.name);
+          ancestry.push({depth:d,tag:p.tagName,classes:String(p.className||'').slice(0,100),educationInputs:names.filter(n=>n.startsWith('profile.education')).length,experienceInputs:names.filter(n=>n.startsWith('profile.experience')).length,text:(p.innerText||'').trim().slice(0,100)});
+        }
+        return {index:i,ancestors:ancestry};
+      });
+      const visibleFields=[...document.querySelectorAll('input[name^="profile.education["],input[name^="profile.experience["]')].filter(visible);
+      return {buttons:locations,fields:visibleFields.map(e=>({name:e.name,beforeAddButtons:buttons.map(b=>!!(e.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING))}))};
+    });
+    console.log(JSON.stringify({mode:'ADD_BUTTON_INSPECTION',report},null,2));
+    console.log('STOPPED BEFORE SUBMISSION; no controls clicked.');
+    return;
+  }
   // Explicit repeaters mode. Only Add buttons associated with the named section
   // may be clicked. No submission, no removal of existing entries.
   if(process.argv.includes('--prepare-records')){
