@@ -195,25 +195,29 @@ async function main(){
       for(let attempts=0;attempts<desired;attempts++){
         const count=await getRows();
         if(count>=desired)break;
-        // Kula shows exactly two Add controls in document order:
-        // education section first, experience section second.
-        // Verify this against the relative position of the existing record inputs.
-        const selection=await page.evaluate(()=>{
+        // Associate Add controls with their enclosing Kula form sections.
+        // The button is placed BEFORE the section's record inputs.
+        const selection=await page.evaluate(k=>{
           const visible=e=>e.getClientRects().length>0;
-          const buttons=[...document.querySelectorAll('button')].filter(b=>visible(b)&&b.type==='button'&&b.textContent.trim()==='Add');
-          const education=document.querySelector('input[name="profile.education[0].institution"]');
-          const experience=document.querySelector('input[name="profile.experience[0].title"]');
-          if(buttons.length!==2||!education||!experience)return {ok:false,reason:'Unexpected buttons or record fields',buttonCount:buttons.length};
-          const relative=(x,y)=>Boolean(x.compareDocumentPosition(y)&Node.DOCUMENT_POSITION_FOLLOWING);
-          // Education Add follows education inputs, precedes experience inputs.
-          // Experience Add follows experience inputs.
-          const ok=relative(education,buttons[0])&&relative(buttons[0],experience)&&relative(experience,buttons[1]);
-          return {ok,reason:ok?'Verified section order':'Add buttons do not match expected section order'};
-        });
-        if(!selection.ok){report.errors.push({kind,reason:selection.reason});break}
+          const buttons=[...document.querySelectorAll('button')].filter(b=>visible(b)&&b.getAttribute('type')==='button'&&b.textContent.trim()==='Add');
+          const candidates=buttons.map((button,index)=>{
+            const parent=button.parentElement?.parentElement;
+            if(!parent||!parent.classList.contains('chakra-form-control'))return null;
+            const own=[...parent.querySelectorAll('input[name]')].map(x=>x.name);
+            const ownCount=own.filter(n=>n.startsWith('profile.'+k+'[')).length;
+            const other=k==='education'?'experience':'education';
+            const otherCount=own.filter(n=>n.startsWith('profile.'+other+'[')).length;
+            const label=button.parentElement?.innerText||'';
+            return ownCount>0&&otherCount===0&&new RegExp('^\\s*'+k+'\\b','i').test(label)?{index,ownCount,otherCount}:null;
+          }).filter(Boolean);
+          return {buttonCount:buttons.length,candidates};
+        },kind);
+        if(selection.buttonCount!==2||selection.candidates.length!==1){
+          report.errors.push({kind,reason:'Cannot uniquely verify Add button in Kula form control',selection});break;
+        }
         const buttons=page.getByRole('button',{name:'Add',exact:true});
         if(await buttons.count()!==2){report.errors.push({kind,reason:'Add button count changed'});break}
-        const buttonIndex=kind==='education'?0:1;
+        const buttonIndex=selection.candidates[0].index;
         await buttons.nth(buttonIndex).click({timeout:5000});
         await page.waitForTimeout(400);
         const next=await getRows();
