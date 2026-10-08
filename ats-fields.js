@@ -7,6 +7,25 @@ async function fillUnique(page,locator,value){
  await locator.fill(String(value),{timeout:5000});
  return {status:await locator.inputValue()===String(value)?'VERIFIED':'FAILED'};
 }
+async function fillPhone(page,locator,value){
+ if(value===undefined||value===null||!String(value).trim())return {status:'MISSING'};
+ if(await locator.count()!==1||!await locator.isVisible())return {status:'UNAVAILABLE'};
+ // Phone widgets often normalize country codes, punctuation and whitespace.
+ const digits=String(value).replace(/\D/g,'');
+ if(digits.length<8||digits.length>15)return {status:'INVALID_PHONE_LENGTH'};
+ const before=await locator.inputValue();
+ try{
+  await locator.fill(String(value),{timeout:5000});
+  await locator.press('Tab',{timeout:3000});
+  const after=await locator.inputValue();
+  const actual=after.replace(/\D/g,'');
+  const normalized=actual===digits||actual.endsWith(digits)||digits.endsWith(actual)&&actual.length>=10;
+  if(normalized)return {status:'VERIFIED'};
+  return {status:'FAILED',reason:'phone widget did not retain entered digits'};
+ }catch(error){
+  return {status:'FAILED',reason:error.message.slice(0,160)};
+ }
+}
 async function selectExactOption(page,locator,value){
  if(!value)return {status:'MISSING'};
  if(await locator.count()!==1||!await locator.isVisible())return {status:'UNAVAILABLE'};
@@ -28,4 +47,4 @@ async function uploadUniqueResume(page,pdfPath){
  const stat=fs.statSync(pdfPath);
  return {status:proof.name===path.basename(pdfPath)&&proof.size===stat.size?'INPUT_VERIFIED_SERVER_UNCONFIRMED':'FAILED',...proof};
 }
-module.exports={fillUnique,selectExactOption,uploadUniqueResume};
+module.exports={fillUnique,fillPhone,selectExactOption,uploadUniqueResume};
