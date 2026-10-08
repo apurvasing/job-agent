@@ -23,6 +23,32 @@ const formScan=()=>[...document.querySelectorAll('input,textarea,select')].filte
  const value=String(e.value||'').trim();
  return {id:i,section,label:label.slice(0,90),placeholder:ph,type:e.type||e.tagName.toLowerCase(),kind,required:e.required,maxLength:e.maxLength>0?e.maxLength:null,filled:isUpload?!!e.files?.length:kind==='radio'?e.checked:!!value,error:error||e.getAttribute('aria-invalid')==='true',invalid:e.getAttribute('aria-invalid')==='true',options:e.tagName==='SELECT'?[...e.options].map(x=>x.text).slice(0,60):[]};
 });
+
+// Kula renders suggestions inside Chakra dialog popovers, not role=option menus.
+// Only click a single visible result when it is an exact normalized match.
+const norm=v=>String(v||'').trim().toLowerCase().replace(/[^a-z0-9]+/g,' ');
+async function chooseKulaSuggestion(page,loc,value){
+  await loc.fill(value,{timeout:5000});
+  const dialogs=page.locator('section.chakra-popover__content[role="dialog"]:visible');
+  let choices=[];
+  for(let tick=0;tick<25;tick++){
+    await page.waitForTimeout(250);
+    choices=await dialogs.locator('div[data-active],div[class*="css-1pqveun"]').filter({visible:true}).allTextContents().catch(()=>[]);
+    if(choices.length)break;
+    const message=await dialogs.allTextContents().catch(()=>[]);
+    if(message.some(t=>/no options found|no options available/i.test(t)))break;
+  }
+  const wanted=norm(value);
+  const matches=choices.map((text,i)=>({text:text.trim(),i})).filter(x=>norm(x.text)===wanted);
+  if(matches.length!==1)return {status:'UNRESOLVED',options:choices.slice(0,10)};
+  const option=dialogs.locator('div[data-active],div[class*="css-1pqveun"]').filter({visible:true}).nth(matches[0].i);
+  await option.click({timeout:3500});
+  await page.waitForTimeout(200);
+  const retained=await loc.inputValue();
+  const invalid=await loc.getAttribute('aria-invalid');
+  return norm(retained)===wanted&&invalid!=='true'?{status:'SELECTED',value:retained}:{status:'UNRESOLVED',reason:'Selection not retained or invalid',retained};
+}
+
 async function main(){
  if(read('cv_audit.json').status!=='PASS')throw Error('CV audit must pass');
  const job=loadJobContext(ID);
@@ -131,6 +157,21 @@ async function main(){
       suggestionReport.push({id:f.id,section:f.section,field:f.placeholder,detail});
     }
   }
+  // Opt-in for dropdowns; never change populated or invalid controls.
+  if(process.argv.includes('--select-autocomplete')){
+    for(const a of actions){
+      const f=fieldById(a.id);
+      if(!f||f.kind!=='autocomplete'||f.filled||f.error||a.confidence!=='high'||typeof a.value!=='string')continue;
+      const target=liveField(f.id);
+      const identity=await target.getAttribute('name');
+      if(!identity||!/^profile\\.(education|experience)\\[0\\]\\./.test(identity))continue;
+      try{
+        const result=await chooseKulaSuggestion(page,target,a.value);
+        if(result.status==='SELECTED')filled.push({id:f.id,section:f.section,field:f.placeholder,status:'SELECTED_VERIFIED'});
+        else unresolved.push({id:f.id,reason:'No exact Kula option',options:result.options||[],detail:result.reason});
+      }catch(e){unresolved.push({id:f.id,reason:'Autocomplete interaction failed: '+e.message.slice(0,120)})}
+    }
+  }
   if(resumeField&&!resumeField.filled){
     if(!resumeReady)unresolved.push({id:resumeField.id,reason:'Audited resume PDF missing locally or empty'});
     else if(!dryRun){
@@ -147,7 +188,7 @@ async function main(){
   const unresolvedWithTypes=unresolved.map(u=>({...u,kind:fields.find(f=>f.id===u.id)?.kind||'unknown'}));
   const errors=await page.evaluate(()=>[...document.querySelectorAll('input,textarea,select')].filter(e=>e.getClientRects().length).map((e,i)=>({id:i,invalid:e.getAttribute('aria-invalid')==='true'})).filter(x=>x.invalid));
   console.log(JSON.stringify({mode:dryRun?'PREVIEW':'FILL',fieldCount:fields.length,fields:fieldReport,planned:actions.length,filled,suggestionReport,unresolved:unresolvedWithTypes,errors,estimatedTokens:response.usage?.total_tokens||0},null,2));
-  console.log('STOPPED BEFORE SUBMISSION; autocomplete inspection is read-only; dates and repeaters untouched.');
+  console.log('STOPPED BEFORE SUBMISSION; Kula dropdown selection is opt-in and requires a unique exact option; dates and repeaters untouched.');
  }finally{await browser.close().catch(()=>{})}
 }
 main().catch(e=>{console.error('STOPPED:',e.message);process.exitCode=1});
