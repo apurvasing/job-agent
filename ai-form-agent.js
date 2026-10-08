@@ -81,7 +81,7 @@ async function chooseSuggestion(page,locator,query,data,client,charge){
 }
 
 const SYSTEM=`You operate an existing job application form using only a constrained browser action API.
-You receive verified CV/profile data and an observed list of actionable controls. Choose the NEXT SINGLE action. You MUST use an id present in controls. alreadyFilled is informational only; its ids are NOT actionable. If there is no valid next action, use stop.
+You receive verified CV/profile data and an observed list of actionable controls. Choose the NEXT SINGLE action. You MUST use an id present in controls. completedFieldNames is informational only and contains no actionable ids. If there is no valid next action, use stop.
 Use judgment about field meaning, not literal CV field-name matching. Academic degree LEVEL differs from specialization.
 For a searchable dropdown: fill a short query, inspect the NEXT observation, then click a displayed matching option. The browser supports a dedicated dropdown search-and-select operation for inputs with a Search placeholder. Choose a short grounded search query as a fill action; the browser will inspect visible options, have AI choose an accurate option, click it, and verify. Do not repeatedly fill a dropdown.\nNever refill a control with hasValue=true unless the previous action on that same control was an explicitly failed verification. Filled text does not prove a dropdown was selected.\nIf a field cannot be verified, STOP instead of skipping around and revisiting it.
 Never invent credentials, dates, employment, salaries, work authorization, health/government experience or answers.
@@ -115,7 +115,9 @@ async function main(){
    const controls=await snapshot(page);
    // The model may only target blank controls; retain original ids for safe action mapping.
    const actionable=controls.filter(c=>!c.disabled && !(c.hasValue && ['input','textarea','select'].includes(c.tag)) && !attempted.has(c.placeholder+'|'+c.label+'|'+c.id));
-   const prompt=JSON.stringify({verifiedCandidateData:data,controls:actionable,alreadyFilled:controls.filter(c=>c.hasValue).map(c=>({id:c.id,placeholder:c.placeholder,label:c.label,invalid:c.invalid})),previousActions:history.slice(-7),remainingSteps:MAX_STEPS-step});
+   // Do not expose completed control IDs to the model: it was repeatedly targeting the email ID.
+   // Keep the actionable DOM IDs unchanged so the browser can still resolve them.
+   const prompt=JSON.stringify({verifiedCandidateData:data,controls:actionable,completedFieldNames:controls.filter(c=>c.hasValue).map(c=>c.placeholder||c.label).filter(Boolean),previousActions:history.slice(-7),remainingSteps:MAX_STEPS-step});
    if(!actionable.length){console.log('STOP: no safe actionable controls remain');break}
    const response=await client.chat.completions.create({model:MODEL,temperature:0,response_format:{type:'json_object'},messages:[{role:'system',content:SYSTEM},{role:'user',content:prompt}]});
    const usage=response.usage||{};
@@ -127,8 +129,10 @@ async function main(){
    const target=controls.find(c=>c.id===decision.id);
    if(!target||!actionable.some(c=>c.id===decision.id)||!['click','fill'].includes(decision.action)){
     const reason=!target?'unknown control id':!actionable.some(c=>c.id===decision.id)?'control is already completed or unavailable':'unsupported action';
-    console.log('STOP: AI proposed an invalid action ('+reason+').',JSON.stringify({action:decision.action,id:decision.id,reason:decision.reason}).slice(0,280));
-    break;
+    console.log('SKIP: AI proposed invalid action ('+reason+').',JSON.stringify({action:decision.action,id:decision.id,reason:decision.reason}).slice(0,280));
+    history.push({action:'REJECTED '+String(decision.action)+' id '+String(decision.id),reason});
+    if(history.slice(-3).every(x=>x.action.startsWith('REJECTED'))){console.log('STOP: three invalid actions in a row');break}
+    continue;
    }
    if(decision.action==='fill'&&(target.hasValue||attempted.has(target.placeholder+'|'+target.label+'|'+target.id))){console.log('STOP: AI attempted to refill an existing/attempted field:',target.placeholder||target.label);break}
    if(target.disabled||target.type==='submit'||/\b(submit|apply now|send application|finish application)\b/i.test(target.text+' '+target.label))throw Error('Blocked potential submission action');
