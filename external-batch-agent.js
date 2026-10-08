@@ -50,7 +50,7 @@ async function main(){
    const f=fields.find(x=>x.id===a.id);
    if(!f||f.filled||f.error||a.confidence!=='high'||typeof a.value!=='string'||!a.value.trim())continue;
    // Until record and autocomplete handlers are verified, write only unambiguous contact fields.
-   if(![1,2,3,4,5].includes(f.id)){unresolved.push({id:a.id,reason:'Requires record-aware or specialized handler'});continue}
+   if(![1,2,3,4,5,22,23,24,25].includes(f.id)){unresolved.push({id:a.id,reason:'Requires record-aware or specialized handler'});continue}
    if(f.type==='file'||f.type==='hidden'||f.type==='checkbox'||f.type==='radio'||f.options.length||/search |select |date/i.test(f.placeholder)||/location|city|state|country/i.test(f.placeholder+' '+f.label)){unresolved.push({id:a.id,reason:'Requires verified selection'});continue}
    let value=a.value;
    if(/phone|mobile/i.test(f.placeholder+' '+f.label)){
@@ -58,11 +58,22 @@ async function main(){
     value=digits.length===12&&digits.startsWith('91')?digits.slice(2):digits;
     if(!/^[6-9]\d{9}$/.test(value)){unresolved.push({id:a.id,reason:'Phone validation failed'});continue}
    }
+   if([22,23,24,25].includes(f.id)){
+    // Non-contact fields require literal supporting values in private profile/answers.
+    // AI-generated values alone are not sufficient evidence for salary, notice or location.
+    const supporting=[profile,fs.existsSync(path.join(__dirname,'kula-answers.json'))?read('kula-answers.json'):{}];
+    const candidates=supporting.flatMap(src=>Object.entries(src||{}).filter(([k,v])=>{
+      const key=String(k).toLowerCase();
+      return (f.id===22&&/current.*(salary|ctc)/.test(key))||(f.id===23&&/(expected.*(salary|ctc)|ectc)/.test(key))||(f.id===24&&/notice/.test(key))||(f.id===25&&/current.*location/.test(key));
+    }).map(([,v])=>String(v||'').trim())).filter(Boolean);
+    if(!candidates.includes(value)){unresolved.push({id:a.id,reason:'Exact value not confirmed in profile or answers'});continue}
+   }
    if(f.maxLength&&value.length>f.maxLength){unresolved.push({id:a.id,reason:'Exceeds character limit'});continue}
    if(!dryRun){
     const loc=page.locator(schema).filter({visible:true}).nth(f.id);
     await loc.fill(value,{timeout:5000});
-    if(await loc.inputValue()!==value){unresolved.push({id:a.id,reason:'Value not retained'});continue}
+    const retained=await loc.inputValue();
+    if((f.id===4?retained.replace(/\\D/g,'').replace(/^91(?=\\d{10}$)/,''):retained)!==value){unresolved.push({id:a.id,reason:'Value not retained (verify phone widget formatting)'});continue}
     await loc.blur();
     if(await loc.getAttribute('aria-invalid')==='true'){unresolved.push({id:a.id,reason:'Validation rejected field'});continue}
    }
@@ -72,7 +83,7 @@ async function main(){
   const unresolvedWithTypes=unresolved.map(u=>({...u,kind:fields.find(f=>f.id===u.id)?.kind||'unknown'}));
   const errors=await page.evaluate(()=>[...document.querySelectorAll('input,textarea,select')].filter(e=>e.getClientRects().length).map((e,i)=>({id:i,invalid:e.getAttribute('aria-invalid')==='true'})).filter(x=>x.invalid));
   console.log(JSON.stringify({mode:dryRun?'PREVIEW':'FILL',fieldCount:fields.length,fields:fieldReport,planned:actions.length,filled,unresolved:unresolvedWithTypes,errors,estimatedTokens:response.usage?.total_tokens||0},null,2));
-  console.log('STOPPED BEFORE SUBMISSION; only contact text fields may be filled; dropdowns and repeated records require verified follow-up.');
+  console.log('STOPPED BEFORE SUBMISSION; only directly verified plain text fields may be filled; dropdowns and repeated records require verified follow-up.');
  }finally{await browser.close().catch(()=>{})}
 }
 main().catch(e=>{console.error('STOPPED:',e.message);process.exitCode=1});
