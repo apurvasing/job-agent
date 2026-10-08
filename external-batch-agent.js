@@ -40,14 +40,14 @@ async function chooseKulaSuggestion(page,loc,value){
     if(message.some(t=>/no options found|no options available/i.test(t)))break;
   }
   const wanted=norm(value);
-  const matches=choices.map((text,i)=>({text:text.trim(),i})).filter(x=>norm(x.text)===wanted);
+  const matches=choices.map((text,i)=>({text:text.trim(),i})).filter(x=>norm(x.text)===wanted||norm(x.text)===norm('Add and select "'+value+'"'));
   if(matches.length!==1)return {status:'UNRESOLVED',options:choices.slice(0,10)};
   const option=dialogs.locator('div[data-active],div[class*="css-1pqveun"]').filter({visible:true}).nth(matches[0].i);
   await option.click({timeout:3500});
   await page.waitForTimeout(300);
   const retained=await loc.inputValue();
   const invalid=await loc.getAttribute('aria-invalid');
-  return norm(retained)===wanted&&invalid!=='true'?{status:'SELECTED',value:retained}:{status:'UNRESOLVED',reason:'Selection not retained or invalid',retained};
+  return (norm(retained)===wanted||norm(retained)===norm(matches[0].text))&&invalid!=='true'?{status:'SELECTED',value:retained}:{status:'UNRESOLVED',reason:'Selection not retained or invalid',retained};
 }
 
 async function main(){
@@ -323,6 +323,13 @@ async function main(){
         audit.errors.push({id:field.id,reason:e.message.slice(0,180)});
       }
     }
+    // Report the actual post-run state, not just the AI's suggestions.
+    audit.fieldStatus=await page.evaluate(scan=>{
+      const fields=scan();
+      return {total:fields.length,filled:fields.filter(f=>f.filled).length,
+        missing:fields.filter(f=>!f.filled&&!['upload','radio'].includes(f.kind)).map(f=>({id:f.id,section:f.section,label:f.label,placeholder:f.placeholder,kind:f.kind,required:f.required})),
+        invalid:fields.filter(f=>f.error).map(f=>({id:f.id,section:f.section,label:f.label}))};
+    },formScan);
     audit.finalRows={education:await getCount('education'),experience:await getCount('experience')};
     audit.invalid=await page.evaluate(()=>[...document.querySelectorAll('input,textarea,select')].filter(e=>e.getClientRects().length&&e.getAttribute('aria-invalid')==='true').map(e=>({name:e.name,placeholder:e.placeholder})));
     console.log(JSON.stringify(audit,null,2));
