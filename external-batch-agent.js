@@ -300,6 +300,12 @@ async function main(){
         }
       }catch(e){audit.errors.push({section:group.section,reason:'Planning failed: '+String(e.message).slice(0,180)})}
     }
+    const companySupported=(record,value)=>{
+      const raw=JSON.stringify(record||{}).toLowerCase();
+      const target=String(value||'').toLowerCase().trim();
+      const base=target.replace(/\\s*\\([^)]*\\)/g,'').trim();
+      return target.length>=4&&(raw.includes(target)||(base.length>=4&&raw.includes(base)));
+    };
     for(const action of actions){
       const field=snapshot.find(f=>f.id===action.id);
       if(!field||field.filled||field.error||action.confidence!=='high'||typeof action.value!=='string'||!action.value.trim())continue;
@@ -310,6 +316,10 @@ async function main(){
       const record=match?sources[match[1].toLowerCase()]?.[Number(match[2])-1]:null;
       if(match&&!record){audit.unresolved.push({id:field.id,reason:'No matching CV record'});continue}
       const value=action.value.trim();
+      if(field.placeholder==='Search company'&&record&&!companySupported(record,value)){
+        audit.unresolved.push({id:field.id,reason:'Company suggestion not supported by matching CV record',suggested:value});
+        continue;
+      }
       if(field.maxLength&&value.length>field.maxLength){audit.unresolved.push({id:field.id,reason:'Too long'});continue}
       try{
         if(field.kind==='autocomplete'){
@@ -356,6 +366,14 @@ async function main(){
       missing:finalFields.filter(f=>!f.filled&&!['upload','radio'].includes(f.kind)).map(f=>({id:f.id,section:f.section,label:f.label,placeholder:f.placeholder,kind:f.kind,required:f.required})),
       invalid:finalFields.filter(f=>f.error).map(f=>({id:f.id,section:f.section,label:f.label}))
     };
+    audit.reviewExisting=[];
+    for(const f of finalFields.filter(x=>x.placeholder==='Search company'&&x.filled)){
+      const m=f.section.match(/^Experience #(\\d+)$/);
+      if(!m)continue;
+      const record=sources.experience[Number(m[1])-1];
+      const actual=await page.locator(schema).filter({visible:true}).nth(f.id).inputValue();
+      if(record&&!companySupported(record,actual))audit.reviewExisting.push({id:f.id,section:f.section,value:actual,reason:'Company is not an exact textual match to the CV record; verify before submitting'});
+    }
     audit.finalRows={education:await getCount('education'),experience:await getCount('experience')};
     audit.invalid=await page.evaluate(()=>[...document.querySelectorAll('input,textarea,select')].filter(e=>e.getClientRects().length&&e.getAttribute('aria-invalid')==='true').map(e=>({name:e.name,placeholder:e.placeholder})));
     console.log(JSON.stringify(audit,null,2));
