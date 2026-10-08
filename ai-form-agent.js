@@ -59,6 +59,7 @@ async function main(){
   const page=pages[0];
   if(!(await page.title()).includes(job.title))throw Error('Wrong tab');
   const history=[];
+  let repeated=0,previousAction='';
   for(let step=0;step<MAX_STEPS;step++){
    if(!page.url().startsWith(PREFIX))throw Error('Portal navigated away; stopped');
    const controls=await snapshot(page);
@@ -83,8 +84,12 @@ async function main(){
     if(target.tag==='button'&&/\b(add|remove|delete)\b/i.test(target.text))throw Error('Add/remove requires separate verified workflow');
     await locator.click({timeout:5000});
    }
+   const fingerprint=JSON.stringify([decision.action,decision.id,decision.value||'']);
+   repeated=fingerprint===previousAction?repeated+1:0;
+   previousAction=fingerprint;
    const status=decision.action+' '+(target.placeholder||target.label||target.text).slice(0,45);
    history.push({action:status,reason:String(decision.reason||'').slice(0,90)});
+   if(repeated>=2){console.log('STOP: repeated action without progress');break}
    console.log('Step',step+1,status,'| estimated API $'+spent.toFixed(4));
   }
   console.log('STOPPED BEFORE SUBMISSION. Estimated model cost $'+spent.toFixed(4));
