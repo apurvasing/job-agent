@@ -10,21 +10,19 @@ async function fillUnique(page,locator,value){
 async function fillPhone(page,locator,value){
  if(value===undefined||value===null||!String(value).trim())return {status:'MISSING'};
  if(await locator.count()!==1||!await locator.isVisible())return {status:'UNAVAILABLE'};
- // Phone widgets often normalize country codes, punctuation and whitespace.
- const digits=String(value).replace(/\D/g,'');
- if(digits.length<8||digits.length>15)return {status:'INVALID_PHONE_LENGTH'};
- const before=await locator.inputValue();
+ const raw=String(value).replace(/\D/g,'');
+ // Kula's country selector already contains +91. The adjacent input expects
+ // only the 10-digit Indian national number, not another +91 prefix.
+ let national=raw;
+ if(raw.length===12&&raw.startsWith('91'))national=raw.slice(2);
+ else if(raw.length===13&&raw.startsWith('091'))national=raw.slice(3);
+ if(!/^[6-9][0-9]{9}$/.test(national))return {status:'INVALID_INDIAN_MOBILE'};
  try{
-  await locator.fill(String(value),{timeout:5000});
+  await locator.fill(national,{timeout:5000});
   await locator.press('Tab',{timeout:3000});
-  const after=await locator.inputValue();
-  const actual=after.replace(/\D/g,'');
-  const normalized=actual===digits||actual.endsWith(digits)||digits.endsWith(actual)&&actual.length>=10;
-  if(normalized)return {status:'VERIFIED'};
-  return {status:'FAILED',reason:'phone widget did not retain entered digits'};
- }catch(error){
-  return {status:'FAILED',reason:error.message.slice(0,160)};
- }
+  const retained=(await locator.inputValue()).replace(/\D/g,'');
+  return {status:retained===national?'VERIFIED':'FAILED',reason:retained===national?undefined:'national number not retained'};
+ }catch(error){return {status:'FAILED',reason:error.message.slice(0,160)}}
 }
 async function selectExactOption(page,locator,value){
  if(!value)return {status:'MISSING'};
