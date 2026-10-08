@@ -27,27 +27,117 @@ const formScan=()=>[...document.querySelectorAll('input,textarea,select')].filte
 // Kula renders suggestions inside Chakra dialog popovers, not role=option menus.
 // Only click a single visible result when it is an exact normalized match.
 const norm=v=>String(v||'').trim().toLowerCase().replace(/[^a-z0-9]+/g,' ');
-async function chooseKulaSuggestion(page,loc,value){
-  await loc.fill(value,{timeout:5000});
+async function chooseKulaSuggestion(page,loc,value,{isLocation=false}={}){
   const dialogs=page.locator('section.chakra-popover__content[role="dialog"]:visible');
+  await loc.fill(value,{timeout:5000});
   let choices=[];
-  for(let tick=0;tick<40;tick++){
-    await page.waitForTimeout(350);
+  for(let tick=0;tick<18;tick++){
+    await page.waitForTimeout(250);
     const message=await dialogs.allTextContents().catch(()=>[]);
-    if(message.some(t=>/loading\.\.\.|loading…/i.test(t)))continue;
+    if(message.some(t=>/loading[.…]/i.test(t)))continue;
     choices=await dialogs.locator('div[data-active],div[class*="css-1pqveun"]').filter({visible:true}).allTextContents().catch(()=>[]);
     if(choices.length)break;
     if(message.some(t=>/no options found|no options available/i.test(t)))break;
   }
-  const wanted=norm(value);
-  const matches=choices.map((text,i)=>({text:text.trim(),i})).filter(x=>norm(x.text)===wanted||norm(x.text)===norm('Add and select "'+value+'"'));
-  if(matches.length!==1)return {status:'UNRESOLVED',options:choices.slice(0,10)};
-  const option=dialogs.locator('div[data-active],div[class*="css-1pqveun"]').filter({visible:true}).nth(matches[0].i);
-  await option.click({timeout:3500});
-  await page.waitForTimeout(300);
+  const candidates=choices.map((text,i)=>({text:text.trim(),i})).filter(x=>x.text);
+  const wanted=norm(value),addText='Add and select "'+value+'"';
+  const exactCase=candidates.filter(x=>x.text===value);
+  const exact=candidates.filter(x=>norm(x.text)===wanted);
+  const added=candidates.filter(x=>norm(x.text)===norm(addText));
+  // Prefer a unique exact-case match to duplicate case-insensitive brand names.
+  let selected=exactCase.length===1?exactCase[0]:exact.length===1?exact[0]:null;
+  if(!selected&&exact.length===0&&added.length===1)selected=added[0];
+  if(!selected&&isLocation&&wanted.length>=5){
+    const prefix=candidates.filter(x=>norm(x.text).startsWith(wanted+' '));
+    if(prefix.length===1)selected=prefix[0];
+    const city=norm(value.split(',')[0]);
+    if(!selected&&city.length>=5){
+      const cityMatches=candidates.filter(x=>norm(x.text).startsWith(city+' '));
+      if(cityMatches.length===1)selected=cityMatches[0];
+    }
+  }
+  if(!selected)return {status:'UNRESOLVED',reason:'No unique verified dropdown candidate',options:choices.slice(0,12)};
+  await dialogs.locator('div[data-active],div[class*="css-1pqveun"]').filter({visible:true}).nth(selected.i).click({timeout:3500});
+  await page.waitForTimeout(250);
+  const retained=await loc.inputValue(),invalid=await loc.getAttribute('aria-invalid');
+  const displayed=selected.text.replace(/^Add and select\s*["“](.*)["”]$/i,'$1');
+  return norm(retained)===norm(displayed)&&invalid!=='true'
+    ?{status:'SELECTED',value:retained}
+    :{status:'UNRESOLVED',reason:'Selection not retained or invalid',retained,options:choices.slice(0,12)};
+}
+
+// Use explicitly equivalent degree categories only if supported by the CV.
+// Never translate or overwrite the user's actual B.Tech qualification in the CV.
+function kulaQueries(field,value,record){
+  const q=[value];
+  const source=JSON.stringify(record||{}).toLowerCase();
+  const add=v=>{if(v&&!q.some(x=>norm(x)===norm(v)))q.push(v)};
+  if(field.placeholder==='Search degree'){
+    if(/b\.?\s*tech|bachelor of technology|bachelor.*engineering/i.test(source)){
+      ['Bachelor of Technology','Bachelor of Engineering','Engineering',"Bachelor's Degree"].forEach(add);
+    }else if(/\bmba\b|master of business administration/i.test(source)){
+      ['MBA','Master of Business Administration',"Master's Degree"].forEach(add);
+    }
+  }
+  if(field.placeholder==='Search discipline'){
+    if(/computer science/i.test(source))['Computer Science','Computer Science and Engineering'].forEach(add);
+    if(/global management|business administration|\bmba\b/i.test(source))['Global Management','Business Administration','Management'].forEach(add);
+  }
+  if(field.placeholder==='Search company'){
+    const org=record&&['company','employer','organization','company_name','companyName','employer_name'].map(k=>record[k]).find(v=>typeof v==='string'&&v.trim());
+    if(org){add(org);const lead=org.split(/[(/]/)[0].trim();if(lead.length>=5)add(lead)}
+  }
+  return q.slice(0,5);
+}
+
+function employerSupported(record,value){
+  const clean=v=>norm(String(v||'').replace(/\([^)]*\)/g,'').replace(/\b(private|pvt|limited|ltd|llc|incorporated|inc)\b/ig,'')).trim();
+  const source=['company','employer','organization','company_name','companyName','employer_name','name']
+    .map(k=>record?.[k]).filter(v=>typeof v==='string'&&v.trim());
+  // Prefer explicit employer keys; do not use project descriptions to validate brands.
+  const target=clean(value);
+  return source.some(v=>{
+    const full=clean(v);
+    return target.length>=4&&full.length>=4&&(target===full||target.startsWith(full+' ')||full.startsWith(target+' '));
+  });
+}
+
+// Select only an actual month cell in a month-year picker.
+// If Kula requires a day, leave the date empty rather than fabricate one.
+async function selectKulaMonth(page,loc,value){
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(value))return {status:'UNRESOLVED',reason:'Invalid month/year'};
+  const [year,month]=value.split('-').map(Number);
+  await loc.click({timeout:4000});
+  await page.waitForTimeout(180);
+  const cal=page.locator('.react-datepicker:visible').last();
+  if(await cal.count()!==1)return {status:'UNRESOLVED',reason:'Calendar not detected'};
+  let months=cal.locator('.react-datepicker__month-text:visible');
+  if(await months.count()===0)return {status:'UNRESOLVED',reason:'Day-only datepicker; cannot select a month without inventing a day'};
+  const head=cal.locator('.react-datepicker__current-month').first();
+  for(let n=0;n<25;n++){
+    const title=await head.innerText().catch(()=>'');
+    const matches=title.match(/\b(?:19|20)\d{2}\b/g)||[];
+    if(matches.length!==1)return {status:'UNRESOLVED',reason:'Month picker year ambiguous',heading:title};
+    const shown=Number(matches[0]);
+    if(shown===year)break;
+    const nav=cal.locator('.react-datepicker__navigation--'+(shown>year?'previous':'next')).first();
+    if(await nav.count()!==1)return {status:'UNRESOLVED',reason:'Month picker navigation unavailable'};
+    await nav.click({timeout:2500});
+    await page.waitForTimeout(80);
+    if(n===24)return {status:'UNRESOLVED',reason:'Year beyond safe navigation range'};
+  }
+  months=cal.locator('.react-datepicker__month-text:visible');
+  const short=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][month-1];
+  const long=new Date(Date.UTC(2000,month-1,1)).toLocaleString('en-US',{month:'long',timeZone:'UTC'});
+  const texts=await months.allTextContents();
+  const match=texts.map((t,i)=>({text:t.trim(),i})).filter(x=>x.text.toLowerCase()===short.toLowerCase()||x.text.toLowerCase()===long.toLowerCase());
+  if(match.length!==1)return {status:'UNRESOLVED',reason:'Month option not uniquely identified',options:texts};
+  await months.nth(match[0].i).click({timeout:3000});
+  await page.waitForTimeout(220);
   const retained=await loc.inputValue();
-  const invalid=await loc.getAttribute('aria-invalid');
-  return (norm(retained)===wanted||norm(retained)===norm(matches[0].text))&&invalid!=='true'?{status:'SELECTED',value:retained}:{status:'UNRESOLVED',reason:'Selection not retained or invalid',retained};
+  return retained&&await loc.getAttribute('aria-invalid')!=='true'
+    ?{status:'SELECTED_MONTH',value:retained,source:value,warning:'Confirm display format before submission'}
+    :{status:'UNRESOLVED',reason:'Calendar did not retain month selection',retained};
 }
 
 async function main(){
@@ -234,7 +324,7 @@ async function main(){
     return;
   }
 
-  // Full Kula run: prepare records, then plan all visible rows in one AI request.
+  // Full Kula run: prepare rows, map each CV record independently, then verify controls.
   // This mode never clicks final Submit, Remove, or any unknown control.
   if(process.argv.includes('--complete-kula')){
     const audit={mode:'COMPLETE_KULA',rowsAdded:[],filled:[],unresolved:[],errors:[]};
@@ -300,15 +390,13 @@ async function main(){
         }
       }catch(e){audit.errors.push({section:group.section,reason:'Planning failed: '+String(e.message).slice(0,180)})}
     }
-    const companySupported=(record,value)=>{
-      const raw=JSON.stringify(record||{}).toLowerCase();
-      const target=String(value||'').toLowerCase().trim();
-      const base=target.replace(/\\s*\\([^)]*\\)/g,'').trim();
-      return target.length>=4&&(raw.includes(target)||(base.length>=4&&raw.includes(base)));
-    };
+    const companySupported=employerSupported;
     for(const action of actions){
       const field=snapshot.find(f=>f.id===action.id);
-      if(!field||field.filled||field.error||action.confidence!=='high'||typeof action.value!=='string'||!action.value.trim())continue;
+      if(!field||field.filled||field.error)continue;
+      if(action.confidence!=='high'||typeof action.value!=='string'||!action.value.trim()){
+        audit.unresolved.push({id:action.id,reason:'No high-confidence, nonempty source-backed answer'});continue;
+      }
       const loc=page.locator('input,textarea,select').filter({visible:true}).nth(field.id);
       const identity=await loc.evaluate(e=>({placeholder:e.placeholder||'',type:e.type||e.tagName.toLowerCase()}));
       if(identity.placeholder!==field.placeholder||identity.type!==field.type){audit.unresolved.push({id:field.id,reason:'Field identity changed'});continue}
@@ -323,22 +411,30 @@ async function main(){
       if(field.maxLength&&value.length>field.maxLength){audit.unresolved.push({id:field.id,reason:'Too long'});continue}
       try{
         if(field.kind==='autocomplete'){
-          const result=await chooseKulaSuggestion(page,loc,value);
+          let result={status:'UNRESOLVED',reason:'No candidate tried'};
+          const queries=kulaQueries(field,value,record);
+          for(const query of queries){
+            result=await chooseKulaSuggestion(page,loc,query,{isLocation:/Search city, state or country/i.test(field.placeholder)});
+            if(result.status==='SELECTED')break;
+          }
           if(result.status==='SELECTED')audit.filled.push({id:field.id,section:field.section,field:field.placeholder,value:result.value,status:'VERIFIED_OPTION'});
           else{
             await loc.fill('');
-            audit.unresolved.push({id:field.id,reason:'No unique exact dropdown match',options:result.options||[]});
+            audit.unresolved.push({id:field.id,reason:result.reason||'No unique exact dropdown match',queries,options:result.options||[]});
           }
         }else if(field.kind==='date'){
-          // React-datepicker accepts text but may reject partial dates. Only enter
-          // an exact date, never invent a day for month-only CV ranges.
-          if(!/^\d{4}-\d{2}-\d{2}$/.test(value)){audit.unresolved.push({id:field.id,reason:'Exact date unavailable; manual calendar selection needed',proposed:value});continue}
-          await loc.fill(value,{timeout:5000});
-          await loc.press('Tab');
-          await page.waitForTimeout(300);
-          const retained=await loc.inputValue();
-          if(!retained||await loc.getAttribute('aria-invalid')==='true')audit.unresolved.push({id:field.id,reason:'Date picker did not verify',retained});
-          else audit.filled.push({id:field.id,section:field.section,field:'Date',value:retained,status:'RETAINED_REVIEW_FORMAT'});
+          if(/^\d{4}-\d{2}$/.test(value)){
+            const result=await selectKulaMonth(page,loc,value);
+            if(result.status==='SELECTED_MONTH')audit.filled.push({id:field.id,section:field.section,field:'Date',value:result.value,status:'VERIFIED_MONTH_PICKER',warning:result.warning});
+            else audit.unresolved.push({id:field.id,reason:result.reason,proposed:value});
+          }else if(/^\d{4}-\d{2}-\d{2}$/.test(value)){
+            await loc.fill(value,{timeout:5000});
+            await loc.press('Tab');
+            await page.waitForTimeout(250);
+            const retained=await loc.inputValue();
+            if(!retained||await loc.getAttribute('aria-invalid')==='true')audit.unresolved.push({id:field.id,reason:'Exact date not retained by datepicker',retained});
+            else audit.filled.push({id:field.id,section:field.section,field:'Date',value:retained,status:'RETAINED_REVIEW_FORMAT'});
+          }else audit.unresolved.push({id:field.id,reason:'No source-supported date',proposed:value});
         }else if(field.kind==='text'){
           if(field.section===''&&!/^(Enter notice period|Enter current location|Enter first name|Enter last name|Enter email|Add phone number|Enter linkedin url|Enter current salary|Enter expected salary)$/.test(field.placeholder)){audit.unresolved.push({id:field.id,reason:'Global field not approved'});continue}
           if(!field.section&&/salary|notice period|current location/i.test(field.placeholder)){
@@ -368,7 +464,7 @@ async function main(){
     };
     audit.reviewExisting=[];
     for(const f of finalFields.filter(x=>x.placeholder==='Search company'&&x.filled)){
-      const m=f.section.match(/^Experience #(\\d+)$/);
+      const m=f.section.match(/^Experience #(\d+)$/);
       if(!m)continue;
       const record=sources.experience[Number(m[1])-1];
       const actual=await page.locator(schema).filter({visible:true}).nth(f.id).inputValue();
@@ -376,7 +472,15 @@ async function main(){
     }
     audit.finalRows={education:await getCount('education'),experience:await getCount('experience')};
     audit.invalid=await page.evaluate(()=>[...document.querySelectorAll('input,textarea,select')].filter(e=>e.getClientRects().length&&e.getAttribute('aria-invalid')==='true').map(e=>({name:e.name,placeholder:e.placeholder})));
-    console.log(JSON.stringify(audit,null,2));
+    audit.summary={sourceRows:{education:sources.education.length,experience:sources.experience.length},
+      filledThisRun:audit.filled.length,filledTotal:audit.fieldStatus.filled,controls:audit.fieldStatus.total,
+      missingBySection:Object.fromEntries([...new Set(audit.fieldStatus.missing.map(f=>f.section||'General'))].map(k=>[k,audit.fieldStatus.missing.filter(f=>(f.section||'General')===k).map(f=>f.placeholder||f.label)])),
+      errors:audit.errors.length,existingCompanyReviews:audit.reviewExisting.length};
+    const auditPath=path.join(__dirname,'kula-audit-latest.json');
+    fs.writeFileSync(auditPath,JSON.stringify(audit,null,2));
+    console.log(JSON.stringify({mode:audit.mode,summary:audit.summary,reviewExisting:audit.reviewExisting,
+      unresolvedDates:audit.unresolved.filter(x=>/date|calendar|month|year/i.test(x.reason||'')).map(x=>({id:x.id,reason:x.reason,proposed:x.proposed})),
+      errors:audit.errors,auditFile:auditPath},null,2));
     console.log('STOPPED BEFORE SUBMISSION; review all values before submitting manually.');
     return;
   }
