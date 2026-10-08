@@ -36,7 +36,7 @@ async function main(){
   const fields=await page.evaluate(formScan);
   const fieldById=id=>fields.find(f=>f.id===id);
   const liveField=id=>page.locator(schema).filter({visible:true}).nth(id);
-  const pending=[];
+
   if(process.argv.includes('--scan-only')){console.log(JSON.stringify({mode:'SCAN_ONLY',fieldCount:fields.length,fields},null,2));return}
   const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY});
   const response=await client.chat.completions.create({model:MODEL,temperature:0,response_format:{type:'json_object'},messages:[
@@ -88,23 +88,22 @@ async function main(){
    }
    filled.push({id:f.id,section:f.section,field:f.placeholder||f.label});
   }
-  // Capture observed autocomplete choices for a single, later resolver pass.
-  // Never click an option until the exact option text is verified against the intended value.
+  // Autocomplete diagnostics are opt-in, read-only, and never type into the form.
+  // The former probe changed field values and triggered validation on blur.
   const suggestionReport=[];
-  for(const a of actions.filter(a=>a.confidence==='high'&&typeof a.value==='string')){
-    const f=fieldById(a.id);
-    if(!f||f.kind!=='autocomplete'||f.filled||f.error)continue;
-    const loc=liveField(f.id);
-    try{
-      await loc.fill(a.value.slice(0,100),{timeout:4000});
-      await page.waitForTimeout(350);
-      const options=await page.locator('[role="option"],[role="listbox"] li,[cmdk-item]').filter({visible:true}).allTextContents();
-      suggestionReport.push({id:f.id,section:f.section,query:a.value,options:options.map(x=>x.trim()).filter(Boolean).slice(0,12)});
-      await loc.fill('',{timeout:4000});
-      await loc.blur();
-    }catch(e){
-      suggestionReport.push({id:f.id,section:f.section,query:a.value,error:e.message.slice(0,150)});
-      await loc.fill('').catch(()=>{});
+  if(process.argv.includes('--inspect-autocomplete')){
+    for(const f of fields.filter(f=>f.kind==='autocomplete')){
+      const loc=liveField(f.id);
+      const detail=await loc.evaluate(e=>{
+        const ancestors=[];let p=e;
+        for(let i=0;i<4&&p;i++,p=p.parentElement)ancestors.push({
+          tag:p.tagName.toLowerCase(),role:p.getAttribute('role'),className:String(p.className||'').slice(0,140),
+          expanded:p.getAttribute('aria-expanded'),controls:p.getAttribute('aria-controls'),
+          haspopup:p.getAttribute('aria-haspopup'),outer:p.outerHTML.slice(0,600)
+        });
+        return {ancestors,aria:e.getAttribute('aria-autocomplete'),value:e.value};
+      });
+      suggestionReport.push({id:f.id,section:f.section,field:f.placeholder,detail});
     }
   }
   if(resumeField&&!resumeField.filled){
@@ -123,7 +122,7 @@ async function main(){
   const unresolvedWithTypes=unresolved.map(u=>({...u,kind:fields.find(f=>f.id===u.id)?.kind||'unknown'}));
   const errors=await page.evaluate(()=>[...document.querySelectorAll('input,textarea,select')].filter(e=>e.getClientRects().length).map((e,i)=>({id:i,invalid:e.getAttribute('aria-invalid')==='true'})).filter(x=>x.invalid));
   console.log(JSON.stringify({mode:dryRun?'PREVIEW':'FILL',fieldCount:fields.length,fields:fieldReport,planned:actions.length,filled,suggestionReport,unresolved:unresolvedWithTypes,errors,estimatedTokens:response.usage?.total_tokens||0},null,2));
-  console.log('STOPPED BEFORE SUBMISSION; observed autocomplete suggestions are diagnostic only; dates and repeaters untouched.');
+  console.log('STOPPED BEFORE SUBMISSION; autocomplete inspection is read-only; dates and repeaters untouched.');
  }finally{await browser.close().catch(()=>{})}
 }
 main().catch(e=>{console.error('STOPPED:',e.message);process.exitCode=1});
