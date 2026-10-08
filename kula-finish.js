@@ -39,7 +39,27 @@ async function main(){
  if(!['--inspect','--fill'].includes(action))throw Error('Usage: node kula-finish.js --inspect or --fill');
  let job=loadJobContext(ID);
  if(job.sourceJobId!=='4460007638'||job.company!=='Wadhwani AI Global'||job.title!=='AI Transformation Lead - Health')throw Error('Saved job mismatch');
- const values=local('kula-answers.json'),details=local('kula-details.json');
+ const raw=local('kula-answers.json'),profile=local('profile.json'),details=local('kula-details.json');
+ const contact=profile.contact||profile.personal||{};
+ // Explicit Kula answers win over profile; only direct recognized fields are reused.
+ const values={...contact,...profile,...raw};
+ for(const [target,keys] of Object.entries({email:['emailAddress'],phone:['phoneNumber','mobile'],linkedin:['linkedinUrl','linkedInUrl','linkedinURL']})){
+  if(!values[target])for(const k of keys){if(contact[k]||profile[k]){values[target]=contact[k]||profile[k];break}}
+ }
+ const normalized={...details};
+ const tailored=local('tailored_cv.json');
+ // Tailored records were fact-checked against the local master CV during existing pipeline.
+ if(!normalized.education && Array.isArray(tailored.education)&&local('cv_audit.json').status==='PASS'){
+  normalized.education=tailored.education.map(e=>({institution:e.institution,degree:e.degree,dates:e.dates}));
+ }
+ if(!normalized.experience && Array.isArray(tailored.experience)&&local('cv_audit.json').status==='PASS'){
+  normalized.experience=tailored.experience.map(e=>({company:e.company,title:e.title,dates:e.dates}));
+ }
+ if(!normalized.resumePdf){
+  const safe=v=>String(v).replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_+|_+$/g,'');
+  normalized.resumePdf=path.join('CV',safe(job.company),safe(job.title),'Apurva_Singh_CV.pdf');
+ }
+
  const browser=await chromium.connectOverCDP('http://127.0.0.1:9222',{timeout:8000});
  try{
   const pages=browser.contexts().flatMap(c=>c.pages()).filter(p=>p.url().startsWith(PREFIX));
@@ -49,7 +69,7 @@ async function main(){
   if(!title.includes(job.title)||!title.includes(job.company))throw Error('Portal title/company mismatch');
   await appTab(page);
   console.log('Confirmed contact keys:', ['email','phone','linkedin'].filter(k=>values[k]).join(', ')||'none');
-  console.log('Structured records supplied:',Array.isArray(details.education)?details.education.length:0,'education,',Array.isArray(details.experience)?details.experience.length:0,'experience');
+  console.log('Structured records supplied:',Array.isArray(normalized.education)?normalized.education.length:0,'education,',Array.isArray(normalized.experience)?normalized.experience.length:0,'experience');
   if(action==='--inspect'){console.log('No changes in inspect mode.');return}
   const done=[],issues=[];
   for(const [placeholder,key] of [['Enter email','email'],['Add phone number','phone'],['Enter linkedin url','linkedin']])
@@ -58,15 +78,16 @@ async function main(){
   for(const [section,mappings] of [
     ['education',[['Search institution','institution'],['Search discipline','discipline'],['Search degree','degree']]],
     ['experience',[['Enter title','title'],['Search company','company'],['Search industry','industry']]]]){
-   const rows=details[section];
-   if(!Array.isArray(rows)||rows.length!==1){issues.push(section+': verified single record missing; review all records manually');continue}
+   const rows=normalized[section];
+   if(!Array.isArray(rows)||rows.length<1){issues.push(section+': no audited records available');continue}
+   if(rows.length>1)issues.push(section+': '+rows.length+' verified records available; only first record mapped in this revision');
    for(const [placeholder,key] of mappings){
     if(placeholder.startsWith('Search'))await search(page,placeholder,rows[0][key],done,issues);
     else await fill(page,placeholder,rows[0][key],done,issues);
    }
    issues.push(section+': date ranges and location require manual review');
   }
-  const verified=verifyResume(job,details.resumePdf);
+  const verified=verifyResume(job,normalized.resumePdf);
   if(verified.endsWith('.pdf')){
    const outcome=await uploadUniqueResume(page,verified);
    if(outcome.status==='INPUT_VERIFIED_SERVER_UNCONFIRMED'){
