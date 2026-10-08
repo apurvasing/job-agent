@@ -68,7 +68,14 @@ async function main(){
  const tailored=local('tailored_cv.json');
  // Tailored records were fact-checked against the local master CV during existing pipeline.
  if(!normalized.education && Array.isArray(tailored.education)&&local('cv_audit.json').status==='PASS'){
-  normalized.education=tailored.education.map(e=>({institution:e.institution,degree:e.degree,dates:e.dates}));
+  normalized.education=tailored.education.map(e=>({
+   institution:e.institution,
+   // Kula degree is an academic level, not a program/specialization title.
+   degree:/master|mba|m\\.b\\.a/i.test(String(e.degree||''))?"Master's degree or equivalent":
+     /bachelor|b\\.tech|btech|b\\.e\\./i.test(String(e.degree||''))?"Bachelor's degree or equivalent":undefined,
+   discipline:e.specialization||undefined,
+   dates:e.dates
+  }));
  }
  if(!normalized.experience && Array.isArray(tailored.experience)&&local('cv_audit.json').status==='PASS'){
   normalized.experience=tailored.experience.map(e=>({company:e.company,title:e.title,dates:e.dates}));
