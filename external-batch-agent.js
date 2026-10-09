@@ -50,6 +50,10 @@ function kulaRecoverySeed(field,record){
     if(/\bspicejet\b|\bairlines?\b|\baviation\b/.test(source))return {value:'Airlines/Aviation',reason:'CV airline company'};
     if(/\bjunglee games\b|\bonline gaming\b|\bgame development\b/.test(source))return {value:'Computer Games',reason:'CV gaming company'};
     if(/\bsoftware development\b|\bit solutions\b|\bsaas\b/.test(source))return {value:'Information Technology and Services',reason:'Explicit software/IT CV facts'};
+    if(/\b(bare anatomy|onesto labs)\b/.test(source))
+      return {value:'Cosmetics',reason:'Bare Anatomy personal-care business; Kula option must be verified'};
+    if(/\boutpayce\b/.test(source)&&/\b(payment|transaction|card|outpayce)\b/.test(source))
+      return {value:'Financial Services',reason:'Outpayce card-payments business; Kula option must be verified'};
     if(/\bcosmetics\b|\bskincare\b|\bpersonal care\b/.test(source))return {value:'Cosmetics',reason:'Explicit cosmetics/personal care CV facts'};
     return {value:null,reason:'Industry cannot be established from CV'};
   }
@@ -60,6 +64,24 @@ function kulaRecoverySeed(field,record){
       {value:null,reason:'No past role location in CV; not inferred from current city'};
   }
   return {value:null,reason:'Unsupported recovery field'};
+}
+
+// A confirmed historical city may have a spelling variant in Kula's location
+// taxonomy. Region/country must still agree if the user specified them.
+function kulaLocationCompatible(userValue,option){
+  const parse=v=>String(v||'').split(',').map(x=>norm(x)).filter(Boolean);
+  const expected=parse(userValue),offered=parse(option);
+  if(!expected.length||!offered.length)return false;
+  const cityMatch=expected[0]===offered[0]||
+    ['gurgaon','gurugram'].includes(expected[0])&&['gurgaon','gurugram'].includes(offered[0]);
+  if(!cityMatch)return false;
+  if(expected.length>=2){
+    const remainder=offered.slice(1);
+    for(const part of expected.slice(1)){
+      if(!remainder.includes(part))return false;
+    }
+  }
+  return true;
 }
 
 async function chooseKulaSuggestion(page,loc,value,{isLocation=false,approvedTargets=[]}={}){
@@ -104,9 +126,9 @@ async function chooseKulaSuggestion(page,loc,value,{isLocation=false,approvedTar
   // queries, not approved answers. Never commit a category not grounded in CV.
   if(selected&&approvedTargets.length){
     const actual=selected.text.replace(/^Add and select\s*["“](.*)["”]$/i,'$1');
-    if(!approvedTargets.some(v=>norm(v)===norm(actual))){
-      selected=null;
-    }
+    const approved=approvedTargets.some(v=>norm(v)===norm(actual)||
+      isLocation&&kulaLocationCompatible(v,actual));
+    if(!approved)selected=null;
   }
   if(!selected)return {status:'UNRESOLVED',reason:'No unique verified CV-backed dropdown candidate',options:choices.slice(0,12)};
   await dialogs.locator('div[data-active],div[class*="css-1pqveun"]').filter({visible:true}).nth(selected.i).click({timeout:3500});
@@ -171,8 +193,12 @@ function kulaApprovedTargets(field,value,record){
     if(/\b(it solutions|software development|software engineering|saas|information technology)\b/.test(src)){
       ['Information Technology and Services','Information Technology & Services','IT Services and IT Consulting','Software Development'].forEach(add);
     }
-    if(/\b(cosmetics|skincare|skin care|personal care|beauty products)\b/.test(src)){
-      ['Cosmetics','Personal Care Product Manufacturing','Personal Care'].forEach(add);
+    if(/\b(cosmetics|skincare|skin care|personal care|beauty products|bare anatomy|onesto labs)\b/.test(src)){
+      ['Cosmetics','Personal Care Product Manufacturing','Personal Care','Beauty and Personal Care'].forEach(add);
+    }
+    // Outpayce is Amadeus's payment business, not a generic travel employer.
+    if(/\boutpayce\b/.test(src)&&/\b(payment|transaction|card|outpayce)\b/.test(src)){
+      ['Financial Services','Financial Technology','Fintech','Payments','IT Services and IT Consulting'].forEach(add);
     }
   }
   return out.slice(0,18);
@@ -200,6 +226,12 @@ function kulaQueries(field,value,record){
     if(approved.some(x=>/airline|aviation/i.test(x)))add('Airline');
     if(approved.some(x=>/gaming|games/i.test(x)))add('Game');
     if(approved.some(x=>/information technology|software/i.test(x)))add('Technology');
+    if(approved.some(x=>/financial services|financial technology|fintech|payments/i.test(x))){
+      add('Financial');add('Payment');add('Fintech');
+    }
+    if(approved.some(x=>/cosmetics|personal care|beauty/i.test(x))){
+      add('Cosmetic');add('Personal Care');add('Beauty');
+    }
   }
   approved.forEach(add);
   if(field.placeholder==='Search company'){
@@ -208,7 +240,11 @@ function kulaQueries(field,value,record){
   }
   if(field.placeholder==='Search city, state or country'){
     const city=value.split(',')[0].trim();
-    if(city&&city.length>=4)add(city);
+    if(city&&city.length>=4){
+      add(city);
+      if(/^gurgaon$/i.test(city))add('[REDACTED_CITY]');
+      if(/^gurugram$/i.test(city))add('Gurgaon');
+    }
   }
   return q.slice(0,8);
 }
@@ -400,6 +436,21 @@ async function main(){
   // Existing filled controls, invalid controls, dates and Submit stay untouched.
   if(process.argv.includes('--recover-kula')){
     const begun=Date.now(),deadlineMs=4*60*1000,report={mode:'RECOVER_KULA',modelCalls:0,filled:[],unresolved:[],manualReview:[],errors:[]};
+    // Only caller-confirmed past job locations may populate previously empty
+    // experience location fields. Other locations remain in manualReview.
+    // --verified-work-city="Gurgaon, Haryana, India" applies to empty roles;
+    // --verified-work-location-4="Delhi, Delhi, India" overrides one role.
+    const locationArg=flag=>{
+      const item=process.argv.find(x=>x.startsWith('--'+flag+'='));
+      if(!item)return null;
+      const value=item.slice(flag.length+3).trim();
+      if(!value||value.length>160||!/[a-z]/i.test(value))throw Error('Invalid verified location '+flag);
+      return value;
+    };
+    const sharedVerifiedWorkCity=locationArg('verified-work-city');
+    const perRoleWorkCity=Object.fromEntries([1,2,3,4,5,6].map(i=>[i,locationArg('verified-work-location-'+i)]));
+    report.explicitLocations={shared:sharedVerifiedWorkCity||null,
+      perRole:Object.fromEntries(Object.entries(perRoleWorkCity).filter(([,v])=>v))};
     const sources={education:Array.isArray(cv.education)?cv.education:[],experience:Array.isArray(cv.experience)?cv.experience:[]};
     const before=await page.evaluate(formScan);
     for(const field of before.filter(f=>f.kind==='autocomplete'&&!f.filled&&!f.error)){
@@ -408,6 +459,13 @@ async function main(){
       if(!m)continue;
       const record=sources[m[1].toLowerCase()]?.[Number(m[2])-1];
       const seed=kulaRecoverySeed(field,record);
+      if(field.placeholder==='Search city, state or country'&&!seed.value){
+        const explicit=perRoleWorkCity[Number(m[2])]||sharedVerifiedWorkCity;
+        if(explicit){
+          seed.value=explicit;
+          seed.reason='User confirmed this past work location through an explicit command argument';
+        }
+      }
       if(!seed.value){report.manualReview.push({id:field.id,section:field.section,field:field.placeholder,reason:seed.reason});continue}
       const input=page.locator(schema).filter({visible:true}).nth(field.id);
       const initial=await input.evaluate(e=>({placeholder:e.placeholder||'',type:e.type||e.tagName.toLowerCase(),value:e.value||''}));
