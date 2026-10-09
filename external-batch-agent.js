@@ -665,7 +665,18 @@ async function main(){
         .map(e=>({text:(e.innerText||e.getAttribute('aria-label')||'').trim().slice(0,90),
           disabled:!!e.disabled,ariaDisabled:e.getAttribute('aria-disabled'),type:e.getAttribute('type')}))
         .filter(b=>/submit|apply|continue|next|save|finish/i.test(b.text)).slice(0,12);
-      return {unfilled,invalid,validation,buttons};
+      const groupedRadios=new Map();
+      inputs.forEach((e,i)=>{
+        if(e.type!=='radio'||!e.name)return;
+        if(!groupedRadios.has(e.name))groupedRadios.set(e.name,[]);
+        groupedRadios.get(e.name).push({index:i,checked:e.checked,
+          required:e.required||e.getAttribute('aria-required')==='true'});
+      });
+      const radioGroups=[...groupedRadios.entries()].map(([name,options])=>({
+        name,required:options.some(o=>o.required),answered:options.some(o=>o.checked),
+        controlCount:options.length
+      }));
+      return {unfilled,invalid,validation,buttons,radioGroups};
     });
     const missing=before.filter(f=>!f.filled).map(f=>{
       const d=detail.unfilled.find(x=>x.controlIndex===f.id)||{};
@@ -686,7 +697,10 @@ async function main(){
     });
     const audit={mode:'AUDIT_KULA',summary:{filledTotal:before.filter(f=>f.filled).length,
       totalControls:before.length,unfilled:missing.length,invalidControls:detail.invalid.length,
-      requiredUnfilled:missing.filter(x=>x.required||x.ariaRequired==='true').length,
+      requiredUnfilled:missing.filter(x=>x.kind!=='radio'&&(x.required||x.ariaRequired==='true')).length+
+        detail.radioGroups.filter(g=>g.required&&!g.answered).length,
+      requiredRadioQuestionsUnanswered:detail.radioGroups.filter(g=>g.required&&!g.answered).length,
+      optionalUploadsUnfilled:missing.filter(x=>x.kind==='upload'&&!x.required&&x.ariaRequired!=='true').length,
       modelCalls:0,modelTokens:0,submitted:false},
       missing,invalid:detail.invalid.map(x=>({id:x.controlIndex,name:x.name,
         placeholder:x.placeholder,context:x.surrounding.slice(0,120),
