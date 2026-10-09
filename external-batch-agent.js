@@ -121,11 +121,15 @@ function kulaQueries(field,value,record){
   const approved=kulaApprovedTargets(field,value,record);
   const q=[];
   const add=v=>{if(v&&!q.some(x=>norm(x)===norm(v)))q.push(v)};
-  approved.forEach(add);
+  add(value);
+  // Start with one precise alternate, then search broad stems. Kula often
+  // returns no results for an exact qualification but options for "Bachelor".
   if(field.placeholder==='Search degree'){
-    if(approved.some(x=>/^bachelor/i.test(x)))add('Bachelor');
-    if(approved.some(x=>/master|MBA/i.test(x)))add('Master');
-    if(approved.some(x=>/engineering/i.test(x)))add('Engineering');
+    if(approved.some(x=>/bachelor|b\.?tech/i.test(x))){
+      add('Bachelor of Technology');add('Bachelor');add('Engineering');
+    }else if(approved.some(x=>/master|mba/i.test(x))){
+      add('Master of Business Administration');add('Master');add('MBA');
+    }
   }
   if(field.placeholder==='Search discipline'){
     if(approved.some(x=>/business/i.test(x)))add('Business');
@@ -137,16 +141,16 @@ function kulaQueries(field,value,record){
     if(approved.some(x=>/gaming|games/i.test(x)))add('Game');
     if(approved.some(x=>/information technology|software/i.test(x)))add('Technology');
   }
+  approved.forEach(add);
   if(field.placeholder==='Search company'){
     const org=record&&['company','employer','organization','company_name','companyName','employer_name'].map(k=>record[k]).find(v=>typeof v==='string'&&v.trim());
     if(org){add(org);const lead=org.split(/[(/]/)[0].trim();if(lead.length>=5)add(lead)}
   }
   if(field.placeholder==='Search city, state or country'){
-    // Only shorten source-backed city strings. Never synthesize a past job location.
     const city=value.split(',')[0].trim();
     if(city&&city.length>=4)add(city);
   }
-  return q.slice(0,9);
+  return q.slice(0,8);
 }
 function employerSupported(record,value){
   const clean=v=>norm(String(v||'').replace(/\([^)]*\)/g,'').replace(/\b(private|pvt|limited|ltd|llc|incorporated|inc)\b/ig,'')).trim();
