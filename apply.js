@@ -100,11 +100,20 @@ const resumePath = path.resolve(
 async function uploadTailoredResume(page, isApplicationControl) {
   // Determine whether this is the active resume step before touching local files.
   const state = await page.evaluate(() => {
-    const text = document.body.innerText || "";
-    return {
-      isResumeStep: /(?:^|\n)\s*Resume\s*\*?\s*(?:\n|$)/i.test(text) &&
-        /select or upload (?:a )?resume/i.test(text)
-    };
+    // Only inspect the application text before LinkedIn's underlying job page.
+    // The alert "Resume uploaded successfully" does NOT establish correct CV
+    // selection, and must never by itself trigger a successful upload result.
+    const lines=(document.body.innerText||"").split(/\n/).map(x=>x.trim()).filter(Boolean);
+    const idx=lines.findIndex((x,i)=>i<=3&&/^apply to\s+.+$/i.test(x));
+    const boundary=idx>=0?lines.findIndex((x,i)=>i>idx&&
+      /^(?:\d+\s+notifications?|people you can reach out to|about the job)$/i.test(x)):-1;
+    const part=idx<0?[]:lines.slice(idx+1,boundary>idx?boundary:Math.min(idx+90,lines.length));
+    const resumeLabel=part.some(x=>
+      /^(?:resume(?:\s*\/\s*cv)?|your resume|upload (?:a|your)?\s*resume)(?:\s*[*:]|\s*\((?:required|optional)\))?$/i.test(x));
+    const uploadPrompt=part.some(x=>
+      /select or upload (?:a )?resume|upload (?:a |your )?resume|upload (?:a |your )?cv|choose file|browse files?/i.test(x));
+    return {isResumeStep:resumeLabel||uploadPrompt,
+      resumeLabel,uploadPrompt};
   });
   if (!state.isResumeStep) return { resumePage: false, uploaded: false };
 
@@ -351,7 +360,8 @@ async function uploadTailoredResume(page, isApplicationControl) {
         matches:buttons.filter(b=>visible(b)&&(b.innerText||'').trim().toLowerCase()===args.label.toLowerCase()).length};
     },{label,company:job.company,allowDisabled});
     if(diagnostic.indices.length!==1){
-      console.log('APPLICATION CONTROL NOT UNIQUE:',label,JSON.stringify(diagnostic));
+      if(diagnostic.matches>0||diagnostic.indices.length>0)
+        console.log('APPLICATION CONTROL NOT UNIQUE:',label,JSON.stringify(diagnostic));
       return null;
     }
     return page.locator('button').nth(diagnostic.indices[0]);
