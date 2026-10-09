@@ -266,11 +266,22 @@ async function uploadTailoredResume(page, isApplicationControl) {
       const content=idx>=0?lines.slice(idx+1,idx+20):[];
       const progress=content.find(x=>/^\d+\s*\/\s*\d+\s+pages?$/i.test(x))||'';
       const section=content.find(x=>
-        /^(contact info|contact information|resume|additional questions|screening questions|review|work experience|education)$/i.test(x))||'';
-      const hasControls=[...document.querySelectorAll('input,textarea,select,button')]
-        .some(e=>visible(e)&&e.getAttribute('type')!=='hidden');
+        /^(contact info|contact information|resume|additional questions|screening questions|review|work experience|education)(?:\s*[*:]|\s*\((?:required|optional)\))?$/i.test(x))||'';
+      // Later Easy Apply pages can rename or omit the section heading.
+      // Validate the exact employer and application-only navigation instead.
+      const hs=[...document.querySelectorAll('h1,h2,h3,[role="heading"]')].filter(visible);
+      const app=hs.find(e=>normalize(e.innerText)===normalize('Apply to '+expectedCompany));
+      const after=(a,b)=>!!a&&!!b&&!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
+      const background=hs.find(e=>app&&after(app,e)&&
+        /^(?:\d+\s+notifications?|people you can reach out to|about the job|set alert for similar jobs)$/i.test((e.innerText||'').trim()));
+      const inApp=e=>!!(app&&background&&after(app,e)&&after(e,background));
+      const navigation=[...document.querySelectorAll('button')]
+        .filter(e=>visible(e)&&inApp(e)&&/^(next|review|submit application)$/i.test((e.innerText||'').trim()))
+        .map(e=>(e.innerText||'').trim());
+      const p=progress.match(/^(\d+)\s*\/\s*(\d+)\s+pages?$/i);
+      const validProgress=!!p&&Number(p[1])>=1&&Number(p[1])<=Number(p[2])&&Number(p[2])<=20;
       const inline=!!heading&&normalize(company)===normalize(expectedCompany)&&
-        !!progress&&!!section&&hasControls;
+        validProgress&&!!app&&!!background&&navigation.length>0;
       // Preserve support for older LinkedIn forms that have an explicit
       // accessible modal and a progress indicator.
       const modal=[...document.querySelectorAll('[role="dialog"],[aria-modal="true"],.jobs-easy-apply-modal')]
@@ -280,7 +291,7 @@ async function uploadTailoredResume(page, isApplicationControl) {
             /\d+\s*\/\s*\d+\s+pages?/i.test(t)&&
             !!root.querySelector('input,select,textarea');
         });
-      return {ready:inline||modal,inline,modal,heading,progress,section};
+      return {ready:inline||modal,inline,modal,heading,progress,section:section||'(unrecognized)',navigation};
     },job.company);
     const liveId=(page.url().match(/\/jobs\/view\/(\d+)/)||[])[1];
     const liveTitle=(await page.title()).split('|').map(x=>x.trim());
