@@ -58,8 +58,8 @@ async function verifyCurrentJob(initial) {
 }
 // Read-only inspection of LinkedIn's Easy Apply UI. A browser job listing
 // alone is never sufficient evidence that an application form is open.
-async function inspectEasyApply(page) {
-  const state=await page.evaluate(()=>{
+async function inspectEasyApply(page, expectedCompany='') {
+  const state=await page.evaluate((expectedCompany)=>{
     const visible=e=>!!e&&e.getClientRects().length>0&&
       getComputedStyle(e).visibility!=='hidden'&&
       getComputedStyle(e).display!=='none';
@@ -142,19 +142,45 @@ async function inspectEasyApply(page) {
     const alerts=[...document.querySelectorAll('[role="alert"],[aria-live="assertive"]')]
       .filter(visible).map(e=>scrub(e.innerText||'').slice(0,210)).filter(Boolean).slice(0,8);
     const bodyText=(document.body?.innerText||'').slice(0,1300);
+    // Some LinkedIn Easy Apply variants render ordinary DOM elements, with
+    // neither a form nor an accessible modal. Require exact employer identity
+    // and multiple independent application-only signals before trusting it.
+    const lines=(document.body?.innerText||'').split(/\n/)
+      .map(x=>x.trim()).filter(Boolean).slice(0,40);
+    const headingIndex=lines.findIndex((x,i)=>i<=3&&/^apply to\s+.+$/i.test(x));
+    const heading=headingIndex>=0?lines[headingIndex]:'';
+    const appCompany=heading.replace(/^apply to\s+/i,'').trim();
+    const standardize=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+    const companyMatches=!!expectedCompany&&
+      standardize(expectedCompany)===standardize(appCompany);
+    const earlyLines=headingIndex>=0?lines.slice(headingIndex+1,headingIndex+18):[];
+    const progress=earlyLines.find(x=>/^\d+\s*\/\s*\d+\s+pages?$/i.test(x))||'';
+    const section=earlyLines.find(x=>
+      /^(contact info|contact information|resume|additional questions|screening questions|review|work experience|education)$/i.test(x))||'';
+    const inlineFields=[...document.querySelectorAll('input,select,textarea,[role="combobox"]')]
+      .filter(e=>visible(e)&&e.getAttribute('type')!=='hidden');
+    const inlineNavigation=[...document.querySelectorAll('button')]
+      .filter(visible).map(e=>(e.innerText||'').trim())
+      .filter(x=>/^(next|review|submit application)$/i.test(x));
+    const inlineReady=headingIndex>=0&&companyMatches&&!!progress&&!!section&&
+      inlineFields.length>0&&inlineNavigation.length>0;
+    const inlineEvidence={heading:scrub(heading),companyMatches,progress,section,
+      visibleFieldCount:inlineFields.length,navigationLabels:inlineNavigation.slice(0,8),
+      meetsCriteria:inlineReady};
     const blockers=[
       /\bcaptcha\b/i.test(bodyText)?'CAPTCHA':null,
       /verify your identity|security verification|security check/i.test(bodyText)?'SECURITY_VERIFICATION':null,
       /sign in to apply|log in to apply/i.test(bodyText)?'LOGIN_REQUIRED':null
     ].filter(Boolean);
-    return {ready:formReady||signals.some(x=>x.ready),
+    return {ready:formReady||signals.some(x=>x.ready)||inlineReady,
       reason:formReady?'LinkedIn application form found':
         signals.some(x=>x.ready)?'Application dialog found':
+        inlineReady?'Inline LinkedIn Easy Apply confirmed by company, pages, section and fields':
         blockers.length?'Human verification or login screen':'Application form not positively identified',
       rootCount:roots.length,dialogs:signals.slice(0,10),buttons,
-      easyButtons,formDetails,dialogCandidates,pageHeadings,frontText,
+      easyButtons,formDetails,dialogCandidates,pageHeadings,frontText,inlineEvidence,
       alerts,blockers};
-  }).catch(e=>({ready:false,reason:'Inspection error: '+String(e.message).slice(0,170)}));
+  },expectedCompany).catch(e=>({ready:false,reason:'Inspection error: '+String(e.message).slice(0,170)}));
   return {jobUrl:page.url(),title:await page.title().catch(()=>''),...state,
     otherFrames:page.frames().filter(f=>f!==page.mainFrame()).map(f=>({
       name:f.name(),url:(()=>{try{const u=new URL(f.url());return u.origin+u.pathname}catch{return 'unknown'}})()
@@ -187,11 +213,11 @@ async function openApplication(initial,{easyOnly=false}={}) {
 
     // Positive form detection; never equate an Easy Apply button click with
     // successful entry into an application. No fields touched by inspection.
-    async function easyFormReady(){return (await inspectEasyApply(page)).ready;}
+    async function easyFormReady(){return (await inspectEasyApply(page,initial.company)).ready;}
     async function waitForEasyForm(ms=20000){
       const until=Date.now()+ms;
       while(Date.now()<until){
-        const state=await inspectEasyApply(page);
+        const state=await inspectEasyApply(page,initial.company);
         if(state.ready)return true;
         if(state.blockers?.length)return false;
         await page.waitForTimeout(400);
@@ -199,7 +225,7 @@ async function openApplication(initial,{easyOnly=false}={}) {
       return false;
     }
 
-    const initialEasyState=await inspectEasyApply(page);
+    const initialEasyState=await inspectEasyApply(page,initial.company);
     if (initialEasyState.ready) {
       console.log('Existing Easy Apply form detected.');
       return 'easy';
@@ -217,7 +243,7 @@ async function openApplication(initial,{easyOnly=false}={}) {
           console.log('Easy Apply form detected after opening.');
           return 'easy';
         }
-        const diagnosis=await inspectEasyApply(page);
+        const diagnosis=await inspectEasyApply(page,initial.company);
         console.log('EASY APPLY DIAGNOSTIC:',JSON.stringify(diagnosis,null,2));
         stop('Easy Apply clicked, but no application form was verified. Run node run-agent.js --diagnose-easy; do NOT blindly run apply.js.');
       }
@@ -274,7 +300,7 @@ async function openApplication(initial,{easyOnly=false}={}) {
       const ctx=browser.contexts()[0];
       const page=ctx?.pages().filter(p=>!p.isClosed()).at(-1);
       if(!page)stop('No browser tab open.');
-      const info=await inspectEasyApply(page);
+      const info=await inspectEasyApply(page,job.company);
       info.otherOpenTabs=ctx.pages().filter(p=>!p.isClosed()&&p!==page).map(p=>({
         title:'(see selected tab only)',url:(()=>{try{const u=new URL(p.url());return u.origin+u.pathname}catch{return 'unknown'}})()
       })).slice(0,10);
