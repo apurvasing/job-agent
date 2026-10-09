@@ -32,8 +32,9 @@ function kulaRecoverySeed(field,record){
   if(!record||typeof record!=='object')return {value:null,reason:'Matching CV record unavailable'};
   const source=JSON.stringify(record).toLowerCase(),p=field.placeholder;
   if(p==='Search degree'){
-    if(/b\.?\s*tech|bachelor of technology|bachelor of engineering/.test(source))return {value:'Bachelor of Technology',reason:'CV B.Tech'};
-    if(/\bmba\b|master of business administration/.test(source))return {value:'Master of Business Administration',reason:'CV MBA'};
+    const kind=kulaEducationClass(record);
+    if(kind==='bachelor')return {value:'Bachelor of Technology',reason:'CV B.Tech mapped to a bachelor-level category'};
+    if(kind==='master')return {value:'Master of Business Administration',reason:'Confirmed IIM Calcutta Global Management MBA qualification'};
     return {value:null,reason:'Degree unsupported by this CV record'};
   }
   if(p==='Search discipline'){
@@ -121,22 +122,39 @@ async function chooseKulaSuggestion(page,loc,value,{isLocation=false,approvedTar
 // Never translate or overwrite the user's actual B.Tech qualification in the CV.
 // A query is only a search string. A dropdown option is accepted separately,
 // against explicitly approved CV-backed labels and then verified on the form.
+function kulaEducationClass(record){
+  // One confirmed user qualification is represented in their generated CV
+  // as an IIM Calcutta Global Management program, sometimes without the MBA
+  // token in the same record. Only this explicit school/program pairing maps
+  // to the separately confirmed MBA; never generalize to another school.
+  const src=JSON.stringify(record||{}).toLowerCase();
+  if(/\bb\.?\s*tech\b|bachelor of technology|bachelor of engineering/.test(src))return 'bachelor';
+  if(/\bmba\b|master of business administration|\bm\.?\s*b\.?\s*a\.?\b/.test(src))return 'master';
+  if(/(?:iim[\s-]*c\b|iim\s*calcutta|indian institute of management\s*calcutta)/.test(src)&&/global management/.test(src))return 'master';
+  return null;
+}
+
 function kulaApprovedTargets(field,value,record){
   const out=[value];
   const add=v=>{if(v&&!out.some(x=>norm(x)===norm(v)))out.push(v)};
   const src=JSON.stringify(record||{}).toLowerCase();
   if(field.placeholder==='Search degree'){
-    if(/b\.?\s*tech|bachelor of technology|bachelor.*engineering/.test(src)){
-      ['Bachelor of Technology','B.Tech','B Tech','Bachelor of Engineering','B.E.','BE','BE/BTech','B.E./B.Tech','Engineering',"Bachelor's Degree","Bachelors Degree",'Bachelor Degree'].forEach(add);
-    }else if(/\bmba\b|master of business administration/.test(src)){
-      ['Master of Business Administration','MBA','M.B.A.',"Master's Degree","Masters Degree",'Master Degree'].forEach(add);
+    const qualification=kulaEducationClass(record);
+    if(qualification==='bachelor'){
+      ['Bachelor of Technology','B.Tech','B Tech','Bachelor of Engineering','B.E.','BE',
+        'BE/BTech','B.E./B.Tech','Engineering',"Bachelor's Degree","Bachelors Degree",
+        'Bachelor Degree',"Bachelor's degree or equivalent","Bachelor's or equivalent"].forEach(add);
+    }else if(qualification==='master'){
+      ['Master of Business Administration','MBA','M.B.A.',"Master's Degree",
+        'Masters Degree','Master Degree',"Master's degree or equivalent",
+        "Master's or equivalent"].forEach(add);
     }
   }
   if(field.placeholder==='Search discipline'){
     if(/computer science/.test(src)){
       ['Computer Science','Computer Science and Engineering','Computer Science & Engineering'].forEach(add);
     }else if(/global management|business administration|\bmba\b/.test(src)){
-      ['Global Management','Business Administration','Business Management','Management','General Management'].forEach(add);
+      ['Global Management','Business Administration','Business Management','Management','General Management','Business Management And Administration'].forEach(add);
     }
   }
   if(field.placeholder==='Search industry'){
