@@ -599,7 +599,20 @@ async function main(){
     const target=page.locator(schema).filter({visible:true}).nth(option.index);
     if(await target.getAttribute('type')!=='radio'||await target.getAttribute('name')!==group.name)
       throw Error('Relocation radio identity changed; nothing selected');
-    await target.check({timeout:5000});
+    // Chakra's visible stack overlays the native radio hit target, so a
+    // Playwright pointer click can time out despite a visible, enabled input.
+    // Invoke the native click on this one verified radio input. This emits
+    // browser click/change events (including React's change handlers) without
+    // clicking any overlay, other control, or form submission button.
+    report.interaction='native radio input click';
+    await target.evaluate((input,guard)=>{
+      if(!(input instanceof HTMLInputElement)||input.type!=='radio'||
+         input.name!==guard.name||!input.isConnected||input.disabled||
+         input.value!==guard.value)
+        throw new Error('Relocation input identity changed; no click performed');
+      if(!input.checked)input.click();
+    },{name:group.name,value:requested==='yes'?'Y':'N'});
+    await page.waitForTimeout(180);
     const after=await page.evaluate(({indices,expected})=>{
       const all=[...document.querySelectorAll('input,textarea,select')]
         .filter(e=>e.getClientRects().length>0);
