@@ -432,6 +432,99 @@ async function main(){
   const pages=browser.contexts().flatMap(c=>c.pages()).filter(p=>p.url().startsWith(PREFIX));
   if(pages.length!==1)throw Error('Expected exactly one Kula tab');
   const page=pages[0];
+
+  // Explicit user-approved reclassification of AMADEUS only. No AI requests.
+  // This mode targets a prefilled dropdown, which unlike recovery cannot be
+  // safely ignored after typing; always attempt to re-select the original
+  // option if the verified replacement is unavailable.
+  if(process.argv.includes('--correct-amadeus-industry')){
+    const report={mode:'CORRECT_AMADEUS_INDUSTRY',modelCalls:0,modelTokens:0,
+      section:'Experience #2',desired:'IT Services and IT Consulting',queries:[],status:'NOT_ATTEMPTED'};
+    const source=Array.isArray(cv.experience)?cv.experience[1]:null;
+    if(!source||!/\bamadeus\b/i.test(JSON.stringify(source))){
+      report.status='SOURCE_RECORD_MISMATCH';
+      report.reason='Experience #2 is not verified as Amadeus in tailored CV; no changes made.';
+      console.log(JSON.stringify(report,null,2));return;
+    }
+    const fields=await page.evaluate(formScan);
+    const found=fields.filter(f=>f.section==='Experience #2'&&f.placeholder==='Search industry');
+    if(found.length!==1||found[0].kind!=='autocomplete'){
+      report.status='FIELD_MISMATCH';
+      report.reason='Cannot uniquely identify Amadeus industry dropdown; no changes made.';
+      console.log(JSON.stringify(report,null,2));return;
+    }
+    const field=found[0],loc=page.locator(schema).filter({visible:true}).nth(field.id);
+    const original=await loc.inputValue();
+    report.original=original;
+    const existingState=await loc.getAttribute('aria-invalid');
+    if(norm(original)===norm(report.desired)&&existingState!=='true'){
+      report.status='ALREADY_CORRECT';
+      console.log(JSON.stringify(report,null,2));return;
+    }
+    if(norm(original)!==norm('Financial Services')||existingState==='true'){
+      report.status='UNEXPECTED_EXISTING_VALUE';
+      report.reason='Existing dropdown differs from the previously confirmed Financial Services selection; no changes made.';
+      console.log(JSON.stringify(report,null,2));return;
+    }
+    const optionSelector='div[data-active],div[class*="css-1pqveun"]';
+    const dialogs=page.locator('section.chakra-popover__content[role="dialog"]:visible');
+    const probes=['IT Services and IT Consulting','IT Services','IT Consulting','Information Technology'];
+    const chooseExact=async (search,approved)=>{
+      await loc.fill(search,{timeout:4500});
+      let choices=[];
+      for(let tick=0;tick<16;tick++){
+        await page.waitForTimeout(225);
+        const messages=await dialogs.allTextContents().catch(()=>[]);
+        if(messages.some(t=>/loading[.…]/i.test(t)))continue;
+        choices=await dialogs.locator(optionSelector).filter({visible:true}).allTextContents().catch(()=>[]);
+        if(choices.length)break;
+        if(messages.some(t=>/no options found|no options available/i.test(t)))break;
+      }
+      const matches=choices.map((label,index)=>({label:label.trim(),index})).filter(item=>
+        norm(item.label)===norm(approved) &&
+        !/^\s*add and select\b/i.test(item.label));
+      const row={query:search,options:choices.slice(0,15),matched:matches.length};
+      report.queries.push(row);
+      if(matches.length!==1)return {ok:false};
+      await dialogs.locator(optionSelector).filter({visible:true}).nth(matches[0].index).click({timeout:3500});
+      await page.waitForTimeout(250);
+      const retained=await loc.inputValue(),invalid=await loc.getAttribute('aria-invalid');
+      return {ok:norm(retained)===norm(approved)&&invalid!=='true',retained,invalid};
+    };
+    let changed=false;
+    try{
+      for(const search of probes){
+        const result=await chooseExact(search,report.desired);
+        if(result.ok){changed=true;report.status='CHANGED_AND_VERIFIED';report.value=result.retained;break}
+      }
+    }catch(e){
+      report.reason='Selection attempt error: '+String(e.message).slice(0,170);
+    }
+    if(!changed){
+      // Typing a search term can clear a selected Chakra item. Restore via
+      // the same dropdown selection, not just by assigning the old input text.
+      try{
+        const rollback=await chooseExact(original,original);
+        if(rollback.ok){
+          report.status='ORIGINAL_RESTORED';
+          report.value=rollback.retained;
+          report.reason=report.reason||'Preferred IT Services and IT Consulting category was not available; original selection restored.';
+        }else{
+          report.status='NEEDS_MANUAL_REVIEW';
+          report.value=await loc.inputValue();
+          report.reason='Preferred category not verified and original selection could not be reselected; review this one dropdown manually.';
+        }
+      }catch(e){
+        report.status='NEEDS_MANUAL_REVIEW';
+        report.value=await loc.inputValue().catch(()=>null);
+        report.reason='Could not safely reselect original value: '+String(e.message).slice(0,150);
+      }
+    }
+    report.otherFieldsUnchanged='No other inputs were operated on';
+    console.log(JSON.stringify(report,null,2));
+    console.log('STOPPED BEFORE SUBMISSION; no Luna calls, no Submit interaction.');
+    return;
+  }
   // Zero-AI targeted recovery of remaining CV-backed dropdown fields.
   // Existing filled controls, invalid controls, dates and Submit stay untouched.
   if(process.argv.includes('--recover-kula')){
