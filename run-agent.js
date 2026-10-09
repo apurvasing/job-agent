@@ -156,16 +156,28 @@ async function inspectEasyApply(page, expectedCompany='') {
     const earlyLines=headingIndex>=0?lines.slice(headingIndex+1,headingIndex+18):[];
     const progress=earlyLines.find(x=>/^\d+\s*\/\s*\d+\s+pages?$/i.test(x))||'';
     const section=earlyLines.find(x=>
-      /^(contact info|contact information|resume|additional questions|screening questions|review|work experience|education)$/i.test(x))||'';
+      /^(contact info|contact information|resume|additional questions|screening questions|review|work experience|education)(?:\s*[*:]|\s*\((?:required|optional)\))?$/i.test(x))||'';
+    const after=(a,b)=>!!a&&!!b&&!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
+    const hs=[...document.querySelectorAll('h1,h2,h3,[role="heading"]')].filter(visible);
+    const applicationHeading=hs.find(e=>standardize(e.innerText)===standardize('Apply to '+expectedCompany));
+    const backgroundHeading=hs.find(e=>applicationHeading&&after(applicationHeading,e)&&
+      /^(?:\d+\s+notifications?|people you can reach out to|about the job|set alert for similar jobs)$/i.test((e.innerText||'').trim()));
+    const inApplication=e=>!!(applicationHeading&&backgroundHeading&&
+      after(applicationHeading,e)&&after(e,backgroundHeading));
     const inlineFields=[...document.querySelectorAll('input,select,textarea,[role="combobox"]')]
-      .filter(e=>visible(e)&&e.getAttribute('type')!=='hidden');
+      .filter(e=>visible(e)&&e.getAttribute('type')!=='hidden'&&inApplication(e));
     const inlineNavigation=[...document.querySelectorAll('button')]
-      .filter(visible).map(e=>(e.innerText||'').trim())
+      .filter(e=>visible(e)&&inApplication(e))
+      .map(e=>(e.innerText||'').trim())
       .filter(x=>/^(next|review|submit application)$/i.test(x));
-    const inlineReady=headingIndex>=0&&companyMatches&&!!progress&&!!section&&
-      inlineFields.length>0&&inlineNavigation.length>0;
-    const inlineEvidence={heading:scrub(heading),companyMatches,progress,section,
-      visibleFieldCount:inlineFields.length,navigationLabels:inlineNavigation.slice(0,8),
+    const progressNumbers=progress.match(/^(\d+)\s*\/\s*(\d+)\s+pages?$/i);
+    const validProgress=!!progressNumbers&&Number(progressNumbers[1])>=1&&
+      Number(progressNumbers[1])<=Number(progressNumbers[2])&&Number(progressNumbers[2])<=20;
+    const inlineReady=headingIndex>=0&&companyMatches&&validProgress&&
+      !!applicationHeading&&!!backgroundHeading&&inlineNavigation.length>0;
+    const inlineEvidence={heading:scrub(heading),companyMatches,progress,section:section||'(unrecognized)',
+      appBoundary:!!applicationHeading&&!!backgroundHeading,validProgress,
+      applicationFieldCount:inlineFields.length,navigationLabels:inlineNavigation.slice(0,8),
       meetsCriteria:inlineReady};
     const blockers=[
       /\bcaptcha\b/i.test(bodyText)?'CAPTCHA':null,
@@ -175,7 +187,7 @@ async function inspectEasyApply(page, expectedCompany='') {
     return {ready:formReady||signals.some(x=>x.ready)||inlineReady,
       reason:formReady?'LinkedIn application form found':
         signals.some(x=>x.ready)?'Application dialog found':
-        inlineReady?'Inline LinkedIn Easy Apply confirmed by company, pages, section and fields':
+        inlineReady?'Inline LinkedIn Easy Apply confirmed by company, progress and application-only navigation':
         blockers.length?'Human verification or login screen':'Application form not positively identified',
       rootCount:roots.length,dialogs:signals.slice(0,10),buttons,
       easyButtons,formDetails,dialogCandidates,pageHeadings,frontText,inlineEvidence,
