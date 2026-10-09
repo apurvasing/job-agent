@@ -525,6 +525,105 @@ async function main(){
     console.log('STOPPED BEFORE SUBMISSION; no Luna calls, no Submit interaction.');
     return;
   }
+  // The relocation answer is user preference, never inferred from the CV.
+  // Explicit opt-in: --set-relocation=yes OR --set-relocation=no.
+  // A radio group with two unchecked controls represents ONE required answer.
+  if(process.argv.some(a=>a.startsWith('--set-relocation'))){
+    const flags=process.argv.filter(a=>a.startsWith('--set-relocation'));
+    if(flags.length!==1||!/^--set-relocation=(yes|no)$/i.test(flags[0]))
+      throw Error('Specify exactly --set-relocation=yes or --set-relocation=no');
+    const requested=flags[0].split('=')[1].toLowerCase();
+    const report={mode:'SET_RELOCATION',requested,modelCalls:0,modelTokens:0,
+      status:'NOT_ATTEMPTED',submitted:false};
+    // Use same visible-control indexes as formScan to avoid all hidden radios.
+    const pair=await page.evaluate(()=>{
+      const inputs=[...document.querySelectorAll('input,textarea,select')]
+        .filter(e=>e.getClientRects().length>0);
+      const radios=inputs.map((e,index)=>({e,index})).filter(x=>x.e.type==='radio');
+      const groups=new Map();
+      for(const item of radios){
+        const name=item.e.getAttribute('name');
+        if(!name)continue;
+        if(!groups.has(name))groups.set(name,[]);
+        groups.get(name).push(item);
+      }
+      const matches=[];
+      for(const [name,group] of groups){
+        if(group.length!==2)continue;
+        const options=group.map(({e,index})=>({
+          index,name,
+          label:[...(e.labels||[])].map(x=>x.innerText.trim()).join(' ').trim()||
+            (e.parentElement?.innerText||'').trim().slice(0,35),
+          checked:e.checked,required:e.required||e.getAttribute('aria-required')==='true',
+          ariaInvalid:e.getAttribute('aria-invalid')
+        }));
+        if(options.filter(x=>/^(yes|no)$/i.test(x.label)).length!==2)continue;
+        if(!options.some(x=>/^yes$/i.test(x.label))||!options.some(x=>/^no$/i.test(x.label)))continue;
+        let p=group[0].e,confirmed=false;
+        for(let i=0;i<8&&p;i++,p=p.parentElement){
+          const t=(p.innerText||'').trim();
+          if(t.length>900)break;
+          if(/open to relocate/i.test(t)&&/\byes\b/i.test(t)&&/\bno\b/i.test(t)){
+            confirmed=true;break;
+          }
+        }
+        if(confirmed)matches.push({name,options});
+      }
+      return matches;
+    });
+    if(pair.length!==1){
+      report.status='GROUP_NOT_UNIQUELY_IDENTIFIED';
+      report.detail='Expected exactly one Yes/No group labeled Open to relocate';
+      report.matchingGroups=pair.length;
+      console.log(JSON.stringify(report,null,2));return;
+    }
+    const group=pair[0],option=group.options.find(x=>x.label.toLowerCase()===requested);
+    const other=group.options.find(x=>x.label.toLowerCase()!==requested);
+    report.originalSelection=group.options.find(x=>x.checked)?.label||'none';
+    if(group.options.filter(x=>x.checked).length>1){
+      report.status='INVALID_EXISTING_GROUP';
+      console.log(JSON.stringify(report,null,2));return;
+    }
+    if(option.checked){
+      report.status='ALREADY_SELECTED';
+      report.answer=option.label;
+      console.log(JSON.stringify(report,null,2));return;
+    }
+    const outside=await page.evaluate(indices=>{
+      return [...document.querySelectorAll('input,textarea,select')]
+        .filter(e=>e.getClientRects().length>0).map((e,i)=>({e,i}))
+        .filter(x=>!indices.includes(x.i))
+        .map(({e,i})=>({i,value:e.type==='file'?[...(e.files||[])].map(x=>x.name).join('|'):
+          String(e.value||''),checked:e.type==='checkbox'||e.type==='radio'?e.checked:null}));
+    },group.options.map(x=>x.index));
+    const target=page.locator(schema).filter({visible:true}).nth(option.index);
+    if(await target.getAttribute('type')!=='radio'||await target.getAttribute('name')!==group.name)
+      throw Error('Relocation radio identity changed; nothing selected');
+    await target.check({timeout:5000});
+    const after=await page.evaluate(({indices,expected})=>{
+      const all=[...document.querySelectorAll('input,textarea,select')]
+        .filter(e=>e.getClientRects().length>0);
+      return {
+        options:indices.map(i=>({checked:all[i]?.checked===true,
+          invalid:all[i]?.getAttribute('aria-invalid')==='true'})),
+        outside:all.map((e,i)=>({e,i})).filter(x=>!indices.includes(x.i))
+          .map(({e,i})=>({i,value:e.type==='file'?[...(e.files||[])].map(x=>x.name).join('|'):
+            String(e.value||''),checked:e.type==='checkbox'||e.type==='radio'?e.checked:null}))
+      };
+    },{indices:group.options.map(x=>x.index),expected:requested});
+    const selectedIndex=group.options.findIndex(x=>x.index===option.index);
+    const otherIndex=group.options.findIndex(x=>x.index===other.index);
+    const selected=after.options[selectedIndex]?.checked===true&&!after.options[selectedIndex]?.invalid;
+    const unselected=after.options[otherIndex]?.checked===false&&!after.options[otherIndex]?.invalid;
+    report.unrelatedControlsUnchanged=JSON.stringify(outside)===JSON.stringify(after.outside);
+    report.status=selected&&unselected&&report.unrelatedControlsUnchanged?
+      'ANSWER_SELECTED_AND_VERIFIED':'REQUIRES_MANUAL_REVIEW';
+    report.answer=selected?option.label:null;
+    report.radioControlsChecked=after.options.filter(x=>x.checked).length;
+    console.log(JSON.stringify(report,null,2));
+    console.log('STOPPED BEFORE SUBMISSION; zero AI calls and no Submit interaction.');
+    return;
+  }
   // Read-only, zero-API final Kula audit. Does not focus, type, click, blur,
   // change any control, or trigger form validation/submission. Visible-only.
   if(process.argv.includes('--audit-kula')){
