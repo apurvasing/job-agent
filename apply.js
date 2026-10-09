@@ -249,30 +249,89 @@ async function uploadTailoredResume(page) {
                : profile.compensation.expectedOtherLocations;
   }
 
+  // The page may expose Easy Apply as an inline application (without a
+  // role=dialog or HTML form). Verify its heading, company and progress
+  // before ANY field editing or step navigation.
+  async function verifiedApplicationState() {
+    const state=await page.evaluate(expectedCompany=>{
+      const normalize=t=>String(t||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+      const visible=e=>!!e&&e.getClientRects().length>0&&
+        getComputedStyle(e).visibility!=='hidden';
+      const lines=(document.body?.innerText||'').split(/\n/)
+        .map(x=>x.trim()).filter(Boolean).slice(0,45);
+      const idx=lines.findIndex((x,i)=>i<=3&&/^apply to\s+.+$/i.test(x));
+      const heading=idx>=0?lines[idx]:'';
+      const company=heading.replace(/^apply to\s+/i,'').trim();
+      const content=idx>=0?lines.slice(idx+1,idx+20):[];
+      const progress=content.find(x=>/^\d+\s*\/\s*\d+\s+pages?$/i.test(x))||'';
+      const section=content.find(x=>
+        /^(contact info|contact information|resume|additional questions|screening questions|review|work experience|education)$/i.test(x))||'';
+      const hasControls=[...document.querySelectorAll('input,textarea,select,button')]
+        .some(e=>visible(e)&&e.getAttribute('type')!=='hidden');
+      const inline=!!heading&&normalize(company)===normalize(expectedCompany)&&
+        !!progress&&!!section&&hasControls;
+      // Preserve support for older LinkedIn forms that have an explicit
+      // accessible modal and a progress indicator.
+      const modal=[...document.querySelectorAll('[role="dialog"],[aria-modal="true"],.jobs-easy-apply-modal')]
+        .filter(visible).some(root=>{
+          const t=root.innerText||'';
+          return normalize(t).includes(normalize('Apply to '+expectedCompany))&&
+            /\d+\s*\/\s*\d+\s+pages?/i.test(t)&&
+            !!root.querySelector('input,select,textarea');
+        });
+      return {ready:inline||modal,inline,modal,heading,progress,section};
+    },job.company);
+    const liveId=(page.url().match(/\/jobs\/view\/(\d+)/)||[])[1];
+    const liveTitle=(await page.title()).split('|').map(x=>x.trim());
+    if(liveId!==savedJobId||norm(liveTitle[0])!==norm(job.title)||
+       norm(liveTitle[1])!==norm(job.company))
+      throw new Error('JOB CHANGED during Easy Apply. No further fields touched.');
+    return state;
+  }
+
+  // The LinkedIn job page also has unrelated "Next" buttons for carousels.
+  // Locate only a control that appears after the application heading and
+  // before the underlying job page. Stop if no unique control is found.
+  async function applicationButton(label,{allowDisabled=false}={}) {
+    const diagnostic=await page.locator('button').evaluateAll((buttons,args)=>{
+      const normalize=t=>String(t||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+      const visible=e=>!!e&&e.getClientRects().length>0&&
+        getComputedStyle(e).visibility!=='hidden';
+      const headings=[...document.querySelectorAll('h1,h2,h3,[role="heading"]')]
+        .filter(visible);
+      const appHeading=headings.find(e=>
+        normalize(e.innerText)===normalize('Apply to '+args.company));
+      const after=(a,b)=>!!a&&!!b&&!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
+      const background=headings.find(e=>appHeading&&after(appHeading,e)&&
+        /^(?:\d+\s+notifications?|people you can reach out to|about the job|set alert for similar jobs)$/i.test((e.innerText||'').trim()));
+      const indices=[];
+      for(let i=0;i<buttons.length;i++){
+        const b=buttons[i];
+        if(!visible(b)||!args.allowDisabled&&(b.disabled||b.getAttribute('aria-disabled')==='true'))continue;
+        if((b.innerText||'').trim().toLowerCase()!==args.label.toLowerCase())continue;
+        if(b.getAttribute('data-testid')==='pagination-controls-next-button-visible')continue;
+        const modal=b.closest('[role="dialog"],[aria-modal="true"],.jobs-easy-apply-modal');
+        const inModal=modal&&normalize(modal.innerText).includes(normalize('Apply to '+args.company));
+        const inInline=appHeading&&background&&after(appHeading,b)&&after(b,background);
+        if(inModal||inInline)indices.push(i);
+      }
+      return {indices,heading:appHeading?.innerText?.trim().slice(0,90)||'',
+        backgroundHeading:background?.innerText?.trim().slice(0,90)||'',
+        matches:buttons.filter(b=>visible(b)&&(b.innerText||'').trim().toLowerCase()===args.label.toLowerCase()).length};
+    },{label,company:job.company,allowDisabled});
+    if(diagnostic.indices.length!==1){
+      console.log('APPLICATION CONTROL NOT UNIQUE:',label,JSON.stringify(diagnostic));
+      return null;
+    }
+    return page.locator('button').nth(diagnostic.indices[0]);
+  }
+
   // ==================================================
   // HELPER: CHECK FINAL SUBMIT
   // ==================================================
 
   async function finalSubmitVisible() {
-
-    const submitButtons = page.getByRole(
-      "button",
-      { name: /Submit application/i }
-    );
-
-    for (let i = 0; i < await submitButtons.count(); i++) {
-
-      if (
-        await submitButtons
-          .nth(i)
-          .isVisible()
-          .catch(() => false)
-      ) {
-        return true;
-      }
-    }
-
-    return false;
+    return !!(await applicationButton("Submit application",{allowDisabled:true}));
   }
 
   // ==================================================
@@ -707,48 +766,7 @@ async function uploadTailoredResume(page) {
   // ==================================================
 
   async function findSafeNext() {
-
-    const buttons = page.locator("button");
-
-    for (let i = 0; i < await buttons.count(); i++) {
-
-      const button = buttons.nth(i);
-
-      try {
-
-        if (!(await button.isVisible())) {
-          continue;
-        }
-
-        const text =
-          (await button.innerText()).trim();
-
-        if (text !== "Next") {
-          continue;
-        }
-
-        const testId =
-          await button.getAttribute(
-            "data-testid"
-          );
-
-        if (
-          testId ===
-          "pagination-controls-next-button-visible"
-        ) {
-          continue;
-        }
-
-        if (await button.isDisabled()) {
-          continue;
-        }
-
-        return button;
-
-      } catch {}
-    }
-
-    return null;
+    return applicationButton("Next");
   }
 
   // ==================================================
@@ -756,39 +774,7 @@ async function uploadTailoredResume(page) {
   // ==================================================
 
   async function findReview() {
-
-    const reviewButtons =
-      page.getByRole(
-        "button",
-        {
-          name: "Review",
-          exact: true
-        }
-      );
-
-    for (
-      let i = 0;
-      i < await reviewButtons.count();
-      i++
-    ) {
-
-      const button = reviewButtons.nth(i);
-
-      if (
-        await button.isVisible()
-          .catch(() => false)
-      ) {
-
-        if (
-          !(await button.isDisabled()
-            .catch(() => true))
-        ) {
-          return button;
-        }
-      }
-    }
-
-    return null;
+    return applicationButton("Review");
   }
 
   // ==================================================
@@ -815,6 +801,14 @@ async function uploadTailoredResume(page) {
     );
 
     await page.waitForTimeout(1000);
+    const formState=await verifiedApplicationState();
+    if(!formState.ready) {
+      console.log('STOP: Easy Apply surface is no longer verifiable:',JSON.stringify(formState));
+      console.log('No further fields touched, and no submission performed.');
+      process.exit(0);
+    }
+    console.log('VERIFIED APPLICATION:',formState.heading||job.company,
+      '|',formState.progress,'|',formState.section);
 
     // ----------------------------------------------
     // CAPTCHA / OTP SAFETY
