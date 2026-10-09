@@ -97,6 +97,48 @@ async function inspectEasyApply(page) {
       .filter(visible).map(e=>(e.innerText||e.getAttribute('aria-label')||'').trim())
       .filter(t=>/easy apply|apply|next|review|continue|submit|dismiss|close|verify/i.test(t))
       .filter(Boolean).slice(0,16);
+    const easyButtons=[...document.querySelectorAll('button,[role="button"],a')]
+      .filter(visible).filter(e=>/^easy apply(?:\s|$)/i.test(
+        (e.innerText||e.getAttribute('aria-label')||'').trim()))
+      .slice(0,8).map(e=>{
+        const closest=e.closest('button,a,[role="button"]')||e;
+        const p=closest.parentElement;
+        const jobCard=closest.closest('[data-job-id],[data-entity-urn],[data-occludable-job-id]');
+        const jobId=jobCard?.getAttribute('data-job-id')||
+          jobCard?.getAttribute('data-entity-urn')||
+          jobCard?.getAttribute('data-occludable-job-id')||'';
+        return {
+          tag:closest.tagName.toLowerCase(),
+          text:scrub(closest.innerText||closest.getAttribute('aria-label')).slice(0,85),
+          disabled:!!closest.disabled,
+          ariaDisabled:closest.getAttribute('aria-disabled'),
+          ariaExpanded:closest.getAttribute('aria-expanded'),
+          dataControlName:closest.getAttribute('data-control-name'),
+          dataTestId:closest.getAttribute('data-testid'),
+          href:closest.tagName==='A'?
+            (()=>{try{const u=new URL(closest.href);return u.origin+u.pathname}catch{return''}})():'',
+          jobCardId:jobId.slice(0,95),
+          elementHtml:closest.outerHTML.slice(0,1000),
+          parentHtml:p?.outerHTML.slice(0,650)||''
+        };
+      });
+    const formDetails=[...document.querySelectorAll('form')]
+      .filter(visible).slice(0,9).map(el=>({
+        id:el.id,action:(()=>{try{const u=new URL(el.action);return u.origin+u.pathname}catch{return''}})(),
+        fields:el.querySelectorAll('input,textarea,select').length,
+        text:scrub(el.innerText).slice(0,190)
+      }));
+    const dialogCandidates=[...document.querySelectorAll(
+      '[role="dialog"],[aria-modal="true"],.artdeco-modal,.jobs-easy-apply-modal,[class*="easy-apply"]'
+    )].slice(0,25).map(e=>({
+      tag:e.tagName.toLowerCase(),className:String(e.className||'').slice(0,110),
+      visible:visible(e),role:e.getAttribute('role'),ariaHidden:e.getAttribute('aria-hidden'),
+      text:scrub(e.innerText).slice(0,160)
+    }));
+    const pageHeadings=[...document.querySelectorAll('h1,h2,h3,[role="heading"]')]
+      .filter(visible).slice(0,16).map(e=>scrub(e.innerText).slice(0,125))
+      .filter(Boolean);
+    const frontText=scrub((document.body?.innerText||'').slice(0,1900)).slice(0,1000);
     const alerts=[...document.querySelectorAll('[role="alert"],[aria-live="assertive"]')]
       .filter(visible).map(e=>scrub(e.innerText||'').slice(0,210)).filter(Boolean).slice(0,8);
     const bodyText=(document.body?.innerText||'').slice(0,1300);
@@ -110,6 +152,7 @@ async function inspectEasyApply(page) {
         signals.some(x=>x.ready)?'Application dialog found':
         blockers.length?'Human verification or login screen':'Application form not positively identified',
       rootCount:roots.length,dialogs:signals.slice(0,10),buttons,
+      easyButtons,formDetails,dialogCandidates,pageHeadings,frontText,
       alerts,blockers};
   }).catch(e=>({ready:false,reason:'Inspection error: '+String(e.message).slice(0,170)}));
   return {jobUrl:page.url(),title:await page.title().catch(()=>''),...state,
@@ -232,6 +275,9 @@ async function openApplication(initial,{easyOnly=false}={}) {
       const page=ctx?.pages().filter(p=>!p.isClosed()).at(-1);
       if(!page)stop('No browser tab open.');
       const info=await inspectEasyApply(page);
+      info.otherOpenTabs=ctx.pages().filter(p=>!p.isClosed()&&p!==page).map(p=>({
+        title:'(see selected tab only)',url:(()=>{try{const u=new URL(p.url());return u.origin+u.pathname}catch{return 'unknown'}})()
+      })).slice(0,10);
       return {info,title:await page.title(),url:page.url()};
     });
     const pdf=verifyPreparedLinkedInJob(job,current.title,current.url,tailored,audit);
