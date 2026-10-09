@@ -99,7 +99,15 @@ async function chooseKulaSuggestion(page,loc,value,{isLocation=false,approvedTar
       if(cityMatches.length===1)selected=cityMatches[0];
     }
   }
-  if(!selected)return {status:'UNRESOLVED',reason:'No unique verified dropdown candidate',options:choices.slice(0,12)};
+  // Broad search stems (e.g. "Bachelor" or "Management") are discovery
+  // queries, not approved answers. Never commit a category not grounded in CV.
+  if(selected&&approvedTargets.length){
+    const actual=selected.text.replace(/^Add and select\\s*["“](.*)["”]$/i,'$1');
+    if(!approvedTargets.some(v=>norm(v)===norm(actual))){
+      selected=null;
+    }
+  }
+  if(!selected)return {status:'UNRESOLVED',reason:'No unique verified CV-backed dropdown candidate',options:choices.slice(0,12)};
   await dialogs.locator('div[data-active],div[class*="css-1pqveun"]').filter({visible:true}).nth(selected.i).click({timeout:3500});
   await page.waitForTimeout(250);
   const retained=await loc.inputValue(),invalid=await loc.getAttribute('aria-invalid');
