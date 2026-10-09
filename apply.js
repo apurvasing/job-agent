@@ -97,7 +97,7 @@ const resumePath = path.resolve(
 }
 
 
-async function uploadTailoredResume(page) {
+async function uploadTailoredResume(page, isApplicationControl) {
   // Determine whether this is the active resume step before touching local files.
   const state = await page.evaluate(() => {
     const text = document.body.innerText || "";
@@ -125,7 +125,8 @@ async function uploadTailoredResume(page) {
   let uploadInput = null;
   for (let i = 0; i < await controls.count(); i++) {
     const control = controls.nth(i);
-    if (!(await control.isVisible().catch(() => false))) continue;
+    if (!(await control.isVisible().catch(() => false)) ||
+        !(await isApplicationControl(control))) continue;
     try {
       const [chooser] = await Promise.all([
         page.waitForEvent("filechooser", { timeout: 5000 }),
@@ -289,6 +290,25 @@ async function uploadTailoredResume(page) {
     return state;
   }
 
+  // Only act on visible inputs belonging to the currently open application,
+  // never an unrelated LinkedIn search/filter/profile field in the background.
+  async function isApplicationControl(locator) {
+    return locator.evaluate((el,company)=>{
+      const normalize=t=>String(t||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+      const visible=e=>!!e&&e.getClientRects().length>0&&
+        getComputedStyle(e).visibility!=='hidden';
+      if(!visible(el))return false;
+      const modal=el.closest('[role="dialog"],[aria-modal="true"],.jobs-easy-apply-modal');
+      if(modal&&normalize(modal.innerText).includes(normalize('Apply to '+company)))return true;
+      const hs=[...document.querySelectorAll('h1,h2,h3,[role="heading"]')].filter(visible);
+      const app=hs.find(e=>normalize(e.innerText)===normalize('Apply to '+company));
+      const after=(a,b)=>!!a&&!!b&&!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
+      const background=hs.find(e=>app&&after(app,e)&&
+        /^(?:\d+\s+notifications?|people you can reach out to|about the job|set alert for similar jobs)$/i.test((e.innerText||'').trim()));
+      return !!(app&&background&&after(app,el)&&after(el,background));
+    },job.company).catch(()=>false);
+  }
+
   // The LinkedIn job page also has unrelated "Next" buttons for carousels.
   // Locate only a control that appears after the application heading and
   // before the underlying job page. Stop if no unique control is found.
@@ -418,7 +438,8 @@ async function uploadTailoredResume(page) {
 
           if (
             await field.count() === 1 &&
-            await field.isVisible()
+            await field.isVisible() &&
+            await isApplicationControl(field)
           ) {
 
             const type =
@@ -476,7 +497,8 @@ async function uploadTailoredResume(page) {
 
       try {
 
-        if (!(await field.isVisible())) {
+        if (!(await field.isVisible()) ||
+            !(await isApplicationControl(field))) {
           continue;
         }
 
@@ -717,13 +739,24 @@ async function uploadTailoredResume(page) {
 
   // Required radio groups are not text fields. Ask rather than guess.
   async function unansweredRequiredChoices() {
-    return page.evaluate(() => {
+    return page.evaluate(company => {
       const visible = e => !!(e.getClientRects().length) &&
         getComputedStyle(e).visibility !== "hidden";
       const result = [];
+      const normalize=t=>String(t||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+      const hs=[...document.querySelectorAll('h1,h2,h3,[role="heading"]')].filter(visible);
+      const app=hs.find(e=>normalize(e.innerText)===normalize('Apply to '+company));
+      const after=(a,b)=>!!a&&!!b&&!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
+      const background=hs.find(e=>app&&after(app,e)&&
+        /^(?:\d+\s+notifications?|people you can reach out to|about the job|set alert for similar jobs)$/i.test((e.innerText||'').trim()));
+      const inApp=e=>{
+        const modal=e.closest('[role="dialog"],[aria-modal="true"],.jobs-easy-apply-modal');
+        if(modal&&normalize(modal.innerText).includes(normalize('Apply to '+company)))return true;
+        return !!(app&&background&&after(app,e)&&after(e,background));
+      };
       const groups = [...document.querySelectorAll('fieldset, [role="radiogroup"]')];
       for (const group of groups) {
-        if (!visible(group)) continue;
+        if (!visible(group)||!inApp(group)) continue;
         const radios = [...group.querySelectorAll('input[type="radio"], [role="radio"]')];
         if (!radios.length) continue;
         const heading = group.querySelector('legend, [id*="label"], [class*="label"]');
@@ -735,7 +768,7 @@ async function uploadTailoredResume(page) {
         if (required && !answered) result.push(question || "Unanswered required choice");
       }
       // LinkedIn often uses radios grouped by name without fieldsets.
-      const radios = [...document.querySelectorAll('input[type="radio"]')].filter(visible);
+      const radios = [...document.querySelectorAll('input[type="radio"]')].filter(r=>visible(r)&&inApp(r));
       const names = [...new Set(radios.map(r => r.name).filter(Boolean))];
       for (const name of names) {
         const set = radios.filter(r => r.name === name);
@@ -749,7 +782,7 @@ async function uploadTailoredResume(page) {
         }
       }
       return result;
-    });
+    },job.company);
   }
 
   async function applicationProgress() {
@@ -846,7 +879,7 @@ async function uploadTailoredResume(page) {
     // ----------------------------------------------
 
     if (!tailoredResumeVerified) {
-      const resumeResult = await uploadTailoredResume(page);
+      const resumeResult = await uploadTailoredResume(page,isApplicationControl);
 
       if (resumeResult.resumePage && resumeResult.uploaded) {
         tailoredResumeVerified = true;
