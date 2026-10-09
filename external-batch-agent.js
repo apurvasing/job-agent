@@ -525,6 +525,79 @@ async function main(){
     console.log('STOPPED BEFORE SUBMISSION; no Luna calls, no Submit interaction.');
     return;
   }
+  // Read-only, zero-API final Kula audit. Does not focus, type, click, blur,
+  // change any control, or trigger form validation/submission. Visible-only.
+  if(process.argv.includes('--audit-kula')){
+    const before=await page.evaluate(formScan);
+    const detail=await page.evaluate(()=>{
+      const inputs=[...document.querySelectorAll('input,textarea,select')]
+        .filter(el=>el.getClientRects().length>0);
+      const item=el=>{
+        const aria=el.getAttribute('aria-describedby')||'';
+        const desc=aria.split(/\s+/).map(id=>document.getElementById(id))
+          .filter(Boolean).map(x=>(x.innerText||'').trim()).filter(Boolean);
+        const p=el.closest('[data-field],fieldset,[role="group"]')||el.parentElement?.parentElement||el.parentElement;
+        const surrounding=(p?.innerText||'').trim().slice(0,380);
+        const required=el.required||el.getAttribute('aria-required')==='true';
+        const pattern=el.getAttribute('pattern');
+        const val=String(el.value||'').trim();
+        const type=el.type||el.tagName.toLowerCase();
+        const files=type==='file'?[...(el.files||[])].map(f=>f.name):undefined;
+        return {
+          name:el.name||'',placeholder:el.placeholder||'',id:el.id||'',
+          type,required,disabled:el.disabled,readOnly:el.readOnly,
+          ariaInvalid:el.getAttribute('aria-invalid'),ariaRequired:el.getAttribute('aria-required'),
+          ariaDescribedBy:desc.slice(0,5),surrounding,
+          valuePresent:!!val,checked:type==='checkbox'||type==='radio'?el.checked:undefined,
+          files,htmlConstraints:{pattern,minLength:el.minLength>0?el.minLength:null,
+            maxLength:el.maxLength>0?el.maxLength:null}
+        };
+      };
+      const unfilled=inputs.map((e,i)=>({...item(e),controlIndex:i})).filter(d=>
+        d.type==='file'?(!d.files||!d.files.length):
+        d.type==='checkbox'||d.type==='radio'?!d.checked:!d.valuePresent);
+      const invalid=inputs.map((e,i)=>({...item(e),controlIndex:i}))
+        .filter(d=>d.ariaInvalid==='true');
+      const validation=[...document.querySelectorAll('[role="alert"],[aria-live="assertive"],[data-invalid="true"]')]
+        .filter(e=>e.getClientRects().length>0).map(e=>(e.innerText||'').trim())
+        .filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).slice(0,20);
+      const buttons=[...document.querySelectorAll('button,[role="button"]')]
+        .filter(e=>e.getClientRects().length>0)
+        .map(e=>({text:(e.innerText||e.getAttribute('aria-label')||'').trim().slice(0,90),
+          disabled:!!e.disabled,ariaDisabled:e.getAttribute('aria-disabled'),type:e.getAttribute('type')}))
+        .filter(b=>/submit|apply|continue|next|save|finish/i.test(b.text)).slice(0,12);
+      return {unfilled,invalid,validation,buttons};
+    });
+    const missing=before.filter(f=>!f.filled).map(f=>{
+      const d=detail.unfilled.find(x=>x.controlIndex===f.id)||{};
+      const semanticRequirement=/\brequired\b|must\b|mandatory|[*＊]/i.test(d.surrounding||'');
+      const reason=f.kind==='date'&&/Experience #1/.test(f.section)?
+        'Current employment: leave end date empty when no Present option exists':
+        f.kind==='radio'||f.kind==='checkbox'?
+        'An unchecked radio/checkbox may be normal; review question before changing':
+        f.kind==='upload'?'Check whether a required file has been selected':
+        d.required||d.ariaRequired==='true'||semanticRequirement?
+        'Potential required field: review source facts and Kula validation':
+        'Possibly optional; verify visually before changing';
+      return {id:f.id,section:f.section,field:f.placeholder||f.label,
+        name:d.name||'',kind:f.kind,type:f.type,required:!!d.required,
+        ariaRequired:d.ariaRequired||null,disabled:!!d.disabled,readOnly:!!d.readOnly,
+        invalid:f.invalid,error:f.error,reason,htmlConstraints:d.htmlConstraints||null,
+        context:(d.surrounding||'').slice(0,220),ariaDescribedBy:d.ariaDescribedBy||[]};
+    });
+    const audit={mode:'AUDIT_KULA',summary:{filledTotal:before.filter(f=>f.filled).length,
+      totalControls:before.length,unfilled:missing.length,invalidControls:detail.invalid.length,
+      requiredUnfilled:missing.filter(x=>x.required||x.ariaRequired==='true').length,
+      modelCalls:0,modelTokens:0,submitted:false},
+      missing,invalid:detail.invalid.map(x=>({id:x.controlIndex,name:x.name,
+        placeholder:x.placeholder,context:x.surrounding.slice(0,120),
+        ariaDescribedBy:x.ariaDescribedBy})),validation:detail.validation,
+      relevantButtons:detail.buttons};
+    fs.writeFileSync(path.join(__dirname,'kula-final-audit.json'),JSON.stringify(audit,null,2));
+    console.log(JSON.stringify(audit,null,2));
+    console.log('READ-ONLY AUDIT COMPLETE; no API calls, fields changed, or Submit interaction.');
+    return;
+  }
   // Zero-AI targeted recovery of remaining CV-backed dropdown fields.
   // Existing filled controls, invalid controls, dates and Submit stay untouched.
   if(process.argv.includes('--recover-kula')){
