@@ -56,45 +56,102 @@ async function verifyCurrentJob(initial) {
     if (norm(parts[0]) !== norm(initial.title) || norm(parts[1]) !== norm(initial.company)) stop('Active job title/company changed. Stopped.');
   });
 }
-async function openApplication(initial) {
+// Read-only inspection of LinkedIn's Easy Apply UI. A browser job listing
+// alone is never sufficient evidence that an application form is open.
+async function inspectEasyApply(page) {
+  const state=await page.evaluate(()=>{
+    const visible=e=>!!e&&e.getClientRects().length>0&&
+      getComputedStyle(e).visibility!=='hidden'&&
+      getComputedStyle(e).display!=='none';
+    const roots=[...new Set([...document.querySelectorAll(
+      '[role="dialog"],[aria-modal="true"],.artdeco-modal,.jobs-easy-apply-modal,'+
+      '.jobs-easy-apply-content,#jobs-apply-form,[class*="easy-apply-modal"],'+
+      '[class*="easyApplyModal"],[class*="jobs-easy-apply"]'
+    )])].filter(visible);
+    const scrub=t=>String(t||'').replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[email]')
+      .replace(/\+?\d[\d\s\-()]{8,}\d/g,'[number]').trim();
+    const signals=roots.map(root=>{
+      const text=(root.innerText||'').toLowerCase();
+      const fields=[...root.querySelectorAll('input,select,textarea')]
+        .filter(e=>visible(e)&&e.type!=='hidden');
+      const known=!!root.matches('.jobs-easy-apply-modal,.jobs-easy-apply-content,#jobs-apply-form')||
+        !!root.querySelector('#easyApplyUploadedResumeRef,form[id*="jobs-apply"],.jobs-easy-apply-form');
+      const modal=!!root.closest('[role="dialog"],[aria-modal="true"],.artdeco-modal')||
+        !!root.matches('[role="dialog"],[aria-modal="true"],.artdeco-modal');
+      const screening=/contact info|contact information|additional questions|screening questions|work experience|upload resume|select or upload|review your application|submit application/i.test(text);
+      const applyHeading=/^apply to\b|\bapplication for\b|\bapply for\b/i.test(text.slice(0,160));
+      const hasControls=fields.length>0||
+        [...root.querySelectorAll('button')].some(b=>visible(b)&&/^(next|review|submit application)$/i.test((b.innerText||'').trim()));
+      const ready=hasControls&&(screening||applyHeading)&&(known||modal);
+      return {ready,known,modal,fieldCount:fields.length,
+        label:scrub(root.getAttribute('aria-label')||'').slice(0,100),
+        text:scrub(root.innerText||'').slice(0,390),
+        className:String(root.className||'').slice(0,100)};
+    });
+    // Some variants have an application container but no dialog semantics.
+    const knownForm=[...document.querySelectorAll('form[id*="jobs-apply"],.jobs-easy-apply-form,#jobs-apply-form')]
+      .filter(visible);
+    const formReady=knownForm.some(root=>
+      !!root.querySelector('input:not([type="hidden"]),select,textarea'));
+    const buttons=[...document.querySelectorAll('button,[role="button"]')]
+      .filter(visible).map(e=>(e.innerText||e.getAttribute('aria-label')||'').trim())
+      .filter(t=>/easy apply|apply|next|review|continue|submit|dismiss|close|verify/i.test(t))
+      .filter(Boolean).slice(0,16);
+    const alerts=[...document.querySelectorAll('[role="alert"],[aria-live="assertive"]')]
+      .filter(visible).map(e=>scrub(e.innerText||'').slice(0,210)).filter(Boolean).slice(0,8);
+    const bodyText=(document.body?.innerText||'').slice(0,1300);
+    const blockers=[
+      /\bcaptcha\b/i.test(bodyText)?'CAPTCHA':null,
+      /verify your identity|security verification|security check/i.test(bodyText)?'SECURITY_VERIFICATION':null,
+      /sign in to apply|log in to apply/i.test(bodyText)?'LOGIN_REQUIRED':null
+    ].filter(Boolean);
+    return {ready:formReady||signals.some(x=>x.ready),
+      reason:formReady?'LinkedIn application form found':
+        signals.some(x=>x.ready)?'Application dialog found':
+        blockers.length?'Human verification or login screen':'Application form not positively identified',
+      rootCount:roots.length,dialogs:signals.slice(0,10),buttons,
+      alerts,blockers};
+  }).catch(e=>({ready:false,reason:'Inspection error: '+String(e.message).slice(0,170)}));
+  return {jobUrl:page.url(),title:await page.title().catch(()=>''),...state,
+    otherFrames:page.frames().filter(f=>f!==page.mainFrame()).map(f=>({
+      name:f.name(),url:(()=>{try{const u=new URL(f.url());return u.origin+u.pathname}catch{return 'unknown'}})()
+    })).slice(0,8)};
+}
+function verifyPreparedLinkedInJob(job,pageTitle,pageUrl,tailored,audit) {
+  const parts=String(pageTitle).split('|').map(x=>x.trim());
+  const browserId=jobId(pageUrl),preparedId=jobId(job.url);
+  if(!browserId||!preparedId||browserId!==preparedId||
+     norm(parts[0])!==norm(job.title)||norm(parts[1])!==norm(job.company))
+    stop('JOB MISMATCH: browser='+pageTitle+' ['+(browserId||'?')+'] vs prepared='+
+      job.title+' | '+job.company+' ['+(preparedId||'?')+']. No upload attempted.');
+  if(audit.status!=='PASS'||norm(tailored.target?.company)!==norm(job.company)||
+     norm(tailored.target?.role)!==norm(job.title))
+    stop('CV audit/target mismatch. Use node run-agent.js to prepare a fresh CV.');
+  const pdf=path.join(__dirname,'CV',safeName(job.company),safeName(job.title),'Apurva_Singh_CV.pdf');
+  if(!fs.existsSync(pdf)||fs.statSync(pdf).size<1000||
+     !Number.isFinite(Date.parse(job.extractedAt))||
+     fs.statSync(pdf).mtimeMs<Date.parse(job.extractedAt)-2000||
+     fs.statSync(path.join(__dirname,'cv_audit.json')).mtimeMs<Date.parse(job.extractedAt)-2000)
+    stop('Prepared CV/audit missing or stale. Use node run-agent.js to prepare a fresh CV.');
+  return pdf;
+}
+
+async function openApplication(initial,{easyOnly=false}={}) {
   return withBrowser(async browser => {
     const ctx = browser.contexts()[0];
     const page = ctx?.pages().at(-1);
     if (!page || jobId(page.url()) !== initial.id) stop('Active job changed before Apply.');
 
-    // LinkedIn can render the form as a modal, an overlay, or a different
-    // dialog subtree. Detect the application itself, not just one CSS class.
-    async function easyFormReady() {
-      return page.evaluate(() => {
-        const visible = e => !!e && !!e.getClientRects().length &&
-          getComputedStyle(e).visibility !== 'hidden';
-        const roots = [...document.querySelectorAll(
-          '[role="dialog"], .jobs-easy-apply-modal, [class*="easy-apply-modal"], [class*="easyApplyModal"], .jobs-easy-apply-content, #jobs-apply-form, [class*="jobs-easy-apply"]'
-        )].filter(visible);
-        const applicationSignals = root => {
-          const t = (root.innerText || '').toLowerCase();
-          return !!root.querySelector('input[type="file"], #easyApplyUploadedResumeRef') ||
-            (/contact info|contact information|resume|upload resume|submit application|review your application/.test(t) &&
-             !!root.querySelector('input, select, textarea, button'));
-        };
-        if (roots.some(applicationSignals)) return true;
-        // Some LinkedIn variants use a container without role=dialog.
-        const upload = document.querySelector('#easyApplyUploadedResumeRef');
-        if (visible(upload)) return true;
-        // LinkedIn can show a single-page form without a role=dialog.
-        const resumeInputs = [...document.querySelectorAll('input[type="file"]')].filter(visible);
-        if (resumeInputs.length) return true;
-        const buttons = [...document.querySelectorAll('button')].filter(visible);
-        return buttons.some(b => /^submit application$/i.test((b.innerText || '').trim())) ||
-          (buttons.some(b => /^(next|review)$/i.test((b.innerText || '').trim())) &&
-           roots.some(r => /contact info|resume|application/i.test(r.innerText || '')));
-      }).catch(() => false);
-    }
-    async function waitForEasyForm(ms = 15000) {
-      const until = Date.now() + ms;
-      while (Date.now() < until) {
-        if (await easyFormReady()) return true;
-        await page.waitForTimeout(350);
+    // Positive form detection; never equate an Easy Apply button click with
+    // successful entry into an application. No fields touched by inspection.
+    async function easyFormReady(){return (await inspectEasyApply(page)).ready;}
+    async function waitForEasyForm(ms=20000){
+      const until=Date.now()+ms;
+      while(Date.now()<until){
+        const state=await inspectEasyApply(page);
+        if(state.ready)return true;
+        if(state.blockers?.length)return false;
+        await page.waitForTimeout(400);
       }
       return false;
     }
@@ -112,9 +169,12 @@ async function openApplication(initial) {
           console.log('Easy Apply form detected after opening.');
           return 'easy';
         }
-        stop('Easy Apply clicked, but application form was not detected within 15 seconds. Leave it open and run node apply.js if visible.');
+        const diagnosis=await inspectEasyApply(page);
+        console.log('EASY APPLY DIAGNOSTIC:',JSON.stringify(diagnosis,null,2));
+        stop('Easy Apply clicked, but no application form was verified. Run node run-agent.js --diagnose-easy; do NOT blindly run apply.js.');
       }
     }
+    if(easyOnly)stop('No visible Easy Apply form/button on prepared job. No external Apply button clicked.');
     // External application: only click LinkedIn Apply; never submit on portal.
     const apply = page.getByRole('button', { name: /^Apply(?:\s|$)/i });
     const applyLinks = page.getByRole('link', { name: /^Apply(?:\s|$)/i });
@@ -153,6 +213,37 @@ async function openApplication(initial) {
 }
 
 (async () => {
+  // Both modes preserve local job/CV files and do not call the model.
+  if(process.argv.includes('--diagnose-easy')||process.argv.includes('--resume-easy')){
+    const resume=process.argv.includes('--resume-easy');
+    const local=['current_job.json','tailored_cv.json','cv_audit.json'];
+    if(local.some(x=>!fs.existsSync(path.join(__dirname,x))))
+      stop('No prepared job and CV found. Use node run-agent.js for a fresh job.');
+    const job=JSON.parse(fs.readFileSync('current_job.json','utf8'));
+    const tailored=JSON.parse(fs.readFileSync('tailored_cv.json','utf8'));
+    const audit=JSON.parse(fs.readFileSync('cv_audit.json','utf8'));
+    const current=await withBrowser(async browser=>{
+      const ctx=browser.contexts()[0];
+      const page=ctx?.pages().filter(p=>!p.isClosed()).at(-1);
+      if(!page)stop('No browser tab open.');
+      const info=await inspectEasyApply(page);
+      return {info,title:await page.title(),url:page.url()};
+    });
+    const pdf=verifyPreparedLinkedInJob(job,current.title,current.url,tailored,audit);
+    console.log('PREPARED JOB VERIFIED:',job.company,'|',job.title,'|',jobId(job.url));
+    console.log('CV VERIFIED:',pdf);
+    if(!resume){
+      console.log('READ-ONLY EASY APPLY DIAGNOSTIC:',JSON.stringify(current.info,null,2));
+      console.log('NO AI CALLS, FORM CHANGES OR SUBMIT INTERACTIONS.');
+      return;
+    }
+    const initial={id:jobId(job.url),title:job.title,company:job.company,url:job.url};
+    const mode=await openApplication(initial,{easyOnly:true});
+    if(mode!=='easy')stop('No verified Easy Apply form. No application fields changed.');
+    console.log('Resuming same prepared Easy Apply without CV regeneration.');
+    run('apply.js');
+    return;
+  }
   console.log('\n=== SINGLE-COMMAND JOB AGENT v12.2 (SAFE MODE) ===');
   const initial = await selectJobPage();
   for (const file of ['current_job.json', 'tailored_cv.json', 'cv_audit.json']) if (fs.existsSync(file)) fs.unlinkSync(file);
