@@ -102,7 +102,7 @@ async function chooseKulaSuggestion(page,loc,value,{isLocation=false,approvedTar
   // Broad search stems (e.g. "Bachelor" or "Management") are discovery
   // queries, not approved answers. Never commit a category not grounded in CV.
   if(selected&&approvedTargets.length){
-    const actual=selected.text.replace(/^Add and select\\s*["“](.*)["”]$/i,'$1');
+    const actual=selected.text.replace(/^Add and select\s*["“](.*)["”]$/i,'$1');
     if(!approvedTargets.some(v=>norm(v)===norm(actual))){
       selected=null;
     }
