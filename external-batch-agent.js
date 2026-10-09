@@ -27,6 +27,40 @@ const formScan=()=>[...document.querySelectorAll('input,textarea,select')].filte
 // Kula renders suggestions inside Chakra dialog popovers, not role=option menus.
 // Only click a single visible result when it is an exact normalized match.
 const norm=v=>String(v||'').trim().toLowerCase().replace(/[^a-z0-9]+/g,' ');
+
+function kulaRecoverySeed(field,record){
+  if(!record||typeof record!=='object')return {value:null,reason:'Matching CV record unavailable'};
+  const source=JSON.stringify(record).toLowerCase(),p=field.placeholder;
+  if(p==='Search degree'){
+    if(/b\.?\s*tech|bachelor of technology|bachelor of engineering/.test(source))return {value:'Bachelor of Technology',reason:'CV B.Tech'};
+    if(/\bmba\b|master of business administration/.test(source))return {value:'Master of Business Administration',reason:'CV MBA'};
+    return {value:null,reason:'Degree unsupported by this CV record'};
+  }
+  if(p==='Search discipline'){
+    if(/global management/.test(source))return {value:'Global Management',reason:'CV Global Management'};
+    if(/business administration/.test(source))return {value:'Business Administration',reason:'CV Business Administration'};
+    if(/computer science/.test(source))return {value:'Computer Science',reason:'CV Computer Science'};
+    if(/\bmba\b/.test(source))return {value:'Business Administration',reason:'MBA field category'};
+    return {value:null,reason:'Discipline unsupported by CV'};
+  }
+  if(p==='Search industry'){
+    if(typeof record.industry==='string'&&record.industry.trim())
+      return {value:record.industry.trim(),reason:'Explicit CV industry'};
+    if(/\bspicejet\b|\bairlines?\b|\baviation\b/.test(source))return {value:'Airlines/Aviation',reason:'CV airline company'};
+    if(/\bjunglee games\b|\bonline gaming\b|\bgame development\b/.test(source))return {value:'Computer Games',reason:'CV gaming company'};
+    if(/\bsoftware development\b|\bit solutions\b|\bsaas\b/.test(source))return {value:'Information Technology and Services',reason:'Explicit software/IT CV facts'};
+    if(/\bcosmetics\b|\bskincare\b|\bpersonal care\b/.test(source))return {value:'Cosmetics',reason:'Explicit cosmetics/personal care CV facts'};
+    return {value:null,reason:'Industry cannot be established from CV'};
+  }
+  if(p==='Search city, state or country'){
+    const location=['location','city','jobLocation','work_location','cityStateCountry']
+      .map(k=>record[k]).find(v=>typeof v==='string'&&v.trim());
+    return location?{value:location.trim(),reason:'Explicit CV work location'}:
+      {value:null,reason:'No past role location in CV; not inferred from current city'};
+  }
+  return {value:null,reason:'Unsupported recovery field'};
+}
+
 async function chooseKulaSuggestion(page,loc,value,{isLocation=false,approvedTargets=[]}={}){
   const dialogs=page.locator('section.chakra-popover__content[role="dialog"]:visible');
   await loc.fill(value,{timeout:5000});
@@ -336,6 +370,64 @@ async function main(){
   const pages=browser.contexts().flatMap(c=>c.pages()).filter(p=>p.url().startsWith(PREFIX));
   if(pages.length!==1)throw Error('Expected exactly one Kula tab');
   const page=pages[0];
+  // Zero-AI targeted recovery of remaining CV-backed dropdown fields.
+  // Existing filled controls, invalid controls, dates and Submit stay untouched.
+  if(process.argv.includes('--recover-kula')){
+    const begun=Date.now(),deadlineMs=4*60*1000,report={mode:'RECOVER_KULA',modelCalls:0,filled:[],unresolved:[],manualReview:[],errors:[]};
+    const sources={education:Array.isArray(cv.education)?cv.education:[],experience:Array.isArray(cv.experience)?cv.experience:[]};
+    const before=await page.evaluate(formScan);
+    for(const field of before.filter(f=>f.kind==='autocomplete'&&!f.filled&&!f.error)){
+      if(Date.now()-begun>=deadlineMs){report.errors.push({reason:'4-minute recovery budget exhausted'});break}
+      const m=field.section.match(/^(Education|Experience) #(\d+)$/);
+      if(!m)continue;
+      const record=sources[m[1].toLowerCase()]?.[Number(m[2])-1];
+      const seed=kulaRecoverySeed(field,record);
+      if(!seed.value){report.manualReview.push({id:field.id,section:field.section,field:field.placeholder,reason:seed.reason});continue}
+      const input=page.locator(schema).filter({visible:true}).nth(field.id);
+      const initial=await input.evaluate(e=>({placeholder:e.placeholder||'',type:e.type||e.tagName.toLowerCase(),value:e.value||''}));
+      if(initial.placeholder!==field.placeholder||initial.type!==field.type||initial.value.trim()){
+        report.errors.push({id:field.id,reason:'Control changed; skipped'});continue;
+      }
+      const approved=kulaApprovedTargets(field,seed.value,record);
+      const queries=kulaQueries(field,seed.value,record).slice(0,7);
+      const attempts=[];
+      let selected=null;
+      for(const query of queries){
+        if(Date.now()-begun>=deadlineMs)break;
+        try{
+          const result=await chooseKulaSuggestion(page,input,query,{
+            isLocation:field.placeholder==='Search city, state or country',
+            approvedTargets:approved
+          });
+          attempts.push({query,status:result.status,reason:result.reason,options:result.options||[]});
+          if(result.status==='SELECTED'){selected=result;break}
+        }catch(e){attempts.push({query,status:'ERROR',reason:String(e.message).slice(0,130)})}
+      }
+      if(selected){
+        report.filled.push({id:field.id,section:field.section,field:field.placeholder,value:selected.value,evidence:seed.reason});
+        console.error('[KULA RECOVER] '+field.section+' '+field.placeholder+': selected');
+      }else{
+        await input.fill('').catch(()=>{});
+        report.unresolved.push({id:field.id,section:field.section,field:field.placeholder,seed:seed.value,attempts});
+        console.error('[KULA RECOVER] '+field.section+' '+field.placeholder+': unresolved');
+      }
+    }
+    const after=await page.evaluate(formScan);
+    report.summary={elapsedSeconds:Math.round((Date.now()-begun)/1000),
+      filledTotal:after.filter(f=>f.filled).length,totalControls:after.length,
+      filledThisRun:report.filled.length,manualReview:report.manualReview.length,
+      unresolvedDropdowns:report.unresolved.length,modelCalls:0,modelTokens:0};
+    const file=path.join(__dirname,'kula-dropdown-recovery.json');
+    fs.writeFileSync(file,JSON.stringify(report,null,2));
+    console.log(JSON.stringify({mode:report.mode,summary:report.summary,filled:report.filled,
+      manualReview:report.manualReview,dropdownDiagnostics:report.unresolved.map(x=>({
+        section:x.section,field:x.field,seed:x.seed,
+        attempts:x.attempts.map(a=>({query:a.query,reason:a.reason,options:a.options}))
+      })),errors:report.errors,auditFile:file},null,2));
+    console.log('STOPPED BEFORE SUBMISSION; no AI requests or Submit interaction.');
+    return;
+  }
+
   // One-field, non-destructive autocomplete popup inspection.
   // Uses a previously empty field, and restores its original value without blurring.
   if(process.argv.includes('--probe-autocomplete')){
