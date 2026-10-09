@@ -1,6 +1,6 @@
 'use strict';
 // External application batch planner. Does not alter Easy Apply or submit applications.
-const fs=require('fs'),path=require('path'),OpenAI=require('openai');
+const fs=require('fs'),path=require('path'),crypto=require('crypto'),OpenAI=require('openai');
 const {chromium}=require('playwright');
 const {loadJobContext}=require('./job-context');
 const ID='c3c800187e0b8f0101e0',PREFIX='https://careers.kula.ai/wadhwani-ai/34399-';
@@ -27,7 +27,7 @@ const formScan=()=>[...document.querySelectorAll('input,textarea,select')].filte
 // Kula renders suggestions inside Chakra dialog popovers, not role=option menus.
 // Only click a single visible result when it is an exact normalized match.
 const norm=v=>String(v||'').trim().toLowerCase().replace(/[^a-z0-9]+/g,' ');
-async function chooseKulaSuggestion(page,loc,value,{isLocation=false}={}){
+async function chooseKulaSuggestion(page,loc,value,{isLocation=false,approvedTargets=[]}={}){
   const dialogs=page.locator('section.chakra-popover__content[role="dialog"]:visible');
   await loc.fill(value,{timeout:5000});
   let choices=[];
@@ -36,7 +36,7 @@ async function chooseKulaSuggestion(page,loc,value,{isLocation=false}={}){
     const message=await dialogs.allTextContents().catch(()=>[]);
     if(message.some(t=>/loading[.…]/i.test(t)))continue;
     choices=await dialogs.locator('div[data-active],div[class*="css-1pqveun"]').filter({visible:true}).allTextContents().catch(()=>[]);
-    if(choices.length)break;
+    if(choices.length){await page.waitForTimeout(120);break;}
     if(message.some(t=>/no options found|no options available/i.test(t)))break;
   }
   const candidates=choices.map((text,i)=>({text:text.trim(),i})).filter(x=>x.text);
@@ -47,6 +47,15 @@ async function chooseKulaSuggestion(page,loc,value,{isLocation=false}={}){
   // Prefer a unique exact-case match to duplicate case-insensitive brand names.
   let selected=exactCase.length===1?exactCase[0]:exact.length===1?exact[0]:null;
   if(!selected&&exact.length===0&&added.length===1)selected=added[0];
+  // Searches such as "Bachelor" can return longer, officially labeled
+  // categories. Select only a uniquely listed approved alternative.
+  if(!selected&&approvedTargets.length){
+    for(const approved of approvedTargets){
+      const same=candidates.filter(x=>norm(x.text)===norm(approved)||
+        norm(x.text)===norm('Add and select "'+approved+'"'));
+      if(same.length===1){selected=same[0];break}
+    }
+  }
   if(!selected&&isLocation&&wanted.length>=5){
     const prefix=candidates.filter(x=>norm(x.text).startsWith(wanted+' '));
     if(prefix.length===1)selected=prefix[0];
@@ -68,28 +77,77 @@ async function chooseKulaSuggestion(page,loc,value,{isLocation=false}={}){
 
 // Use explicitly equivalent degree categories only if supported by the CV.
 // Never translate or overwrite the user's actual B.Tech qualification in the CV.
-function kulaQueries(field,value,record){
-  const q=[value];
-  const source=JSON.stringify(record||{}).toLowerCase();
-  const add=v=>{if(v&&!q.some(x=>norm(x)===norm(v)))q.push(v)};
+// A query is only a search string. A dropdown option is accepted separately,
+// against explicitly approved CV-backed labels and then verified on the form.
+function kulaApprovedTargets(field,value,record){
+  const out=[value];
+  const add=v=>{if(v&&!out.some(x=>norm(x)===norm(v)))out.push(v)};
+  const src=JSON.stringify(record||{}).toLowerCase();
   if(field.placeholder==='Search degree'){
-    if(/b\.?\s*tech|bachelor of technology|bachelor.*engineering/i.test(source)){
-      ['Bachelor of Technology','Bachelor of Engineering','Engineering',"Bachelor's Degree"].forEach(add);
-    }else if(/\bmba\b|master of business administration/i.test(source)){
-      ['MBA','Master of Business Administration',"Master's Degree"].forEach(add);
+    if(/b\.?\s*tech|bachelor of technology|bachelor.*engineering/.test(src)){
+      ['Bachelor of Technology','B.Tech','B Tech','Bachelor of Engineering','B.E.','BE','BE/BTech','B.E./B.Tech','Engineering',"Bachelor's Degree","Bachelors Degree",'Bachelor Degree'].forEach(add);
+    }else if(/\bmba\b|master of business administration/.test(src)){
+      ['Master of Business Administration','MBA','M.B.A.',"Master's Degree","Masters Degree",'Master Degree'].forEach(add);
     }
   }
   if(field.placeholder==='Search discipline'){
-    if(/computer science/i.test(source))['Computer Science','Computer Science and Engineering'].forEach(add);
-    if(/global management|business administration|\bmba\b/i.test(source))['Global Management','Business Administration','Management'].forEach(add);
+    if(/computer science/.test(src)){
+      ['Computer Science','Computer Science and Engineering','Computer Science & Engineering'].forEach(add);
+    }else if(/global management|business administration|\bmba\b/.test(src)){
+      ['Global Management','Business Administration','Business Management','Management','General Management'].forEach(add);
+    }
+  }
+  if(field.placeholder==='Search industry'){
+    // Only attach category aliases to explicit source evidence. No assumption
+    // that all roles had the same industry or the user's current industry.
+    const industry=typeof record?.industry==='string'?record.industry:'';
+    if(industry)add(industry);
+    if(/\b(airline|airlines|aviation|spicejet)\b/.test(src)){
+      ['Airlines/Aviation','Airlines and Aviation','Airlines & Aviation','Airlines','Aviation'].forEach(add);
+    }
+    if(/\b(gaming|video games|game development|junglee games)\b/.test(src)){
+      ['Computer Games','Gaming','Online Gaming','Computer and Network Security'].filter(x=>x!=='Computer and Network Security').forEach(add);
+    }
+    if(/\b(it solutions|software development|software engineering|saas|information technology)\b/.test(src)){
+      ['Information Technology and Services','Information Technology & Services','IT Services and IT Consulting','Software Development'].forEach(add);
+    }
+    if(/\b(cosmetics|skincare|skin care|personal care|beauty products)\b/.test(src)){
+      ['Cosmetics','Personal Care Product Manufacturing','Personal Care'].forEach(add);
+    }
+  }
+  return out.slice(0,18);
+}
+function kulaQueries(field,value,record){
+  const approved=kulaApprovedTargets(field,value,record);
+  const q=[];
+  const add=v=>{if(v&&!q.some(x=>norm(x)===norm(v)))q.push(v)};
+  approved.forEach(add);
+  if(field.placeholder==='Search degree'){
+    if(approved.some(x=>/^bachelor/i.test(x)))add('Bachelor');
+    if(approved.some(x=>/master|MBA/i.test(x)))add('Master');
+    if(approved.some(x=>/engineering/i.test(x)))add('Engineering');
+  }
+  if(field.placeholder==='Search discipline'){
+    if(approved.some(x=>/business/i.test(x)))add('Business');
+    if(approved.some(x=>/management/i.test(x)))add('Management');
+    if(approved.some(x=>/computer/i.test(x)))add('Computer');
+  }
+  if(field.placeholder==='Search industry'){
+    if(approved.some(x=>/airline|aviation/i.test(x)))add('Airline');
+    if(approved.some(x=>/gaming|games/i.test(x)))add('Game');
+    if(approved.some(x=>/information technology|software/i.test(x)))add('Technology');
   }
   if(field.placeholder==='Search company'){
     const org=record&&['company','employer','organization','company_name','companyName','employer_name'].map(k=>record[k]).find(v=>typeof v==='string'&&v.trim());
     if(org){add(org);const lead=org.split(/[(/]/)[0].trim();if(lead.length>=5)add(lead)}
   }
-  return q.slice(0,5);
+  if(field.placeholder==='Search city, state or country'){
+    // Only shorten source-backed city strings. Never synthesize a past job location.
+    const city=value.split(',')[0].trim();
+    if(city&&city.length>=4)add(city);
+  }
+  return q.slice(0,9);
 }
-
 function employerSupported(record,value){
   const clean=v=>norm(String(v||'').replace(/\([^)]*\)/g,'').replace(/\b(private|pvt|limited|ltd|llc|incorporated|inc)\b/ig,'')).trim();
   const source=['company','employer','organization','company_name','companyName','employer_name','name']
@@ -489,6 +547,20 @@ async function main(){
     const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:KULA_LIMITS.apiTimeoutMs,maxRetries:0});
     const answers=fs.existsSync(path.join(__dirname,'kula-answers.json'))?read('kula-answers.json'):{};
     const actions=[];
+    const cachePath=path.join(__dirname,'kula-plan-cache.json');
+    const cacheFingerprint=crypto.createHash('sha256')
+      .update(JSON.stringify({sources,profile,answers,job:{company:job.company,title:job.title}}))
+      .digest('hex');
+    let planCache={fingerprint:cacheFingerprint,fields:{}};
+    if(fs.existsSync(cachePath)){
+      try{
+        const data=read('kula-plan-cache.json');
+        if(data.fingerprint===cacheFingerprint&&data.fields&&typeof data.fields==='object')
+          planCache=data;
+      }catch(e){audit.errors.push({reason:'Plan cache unreadable; regenerating only missing answers'})}
+    }
+    const cacheKey=field=>[field.section,field.id,field.placeholder,field.kind].join('|');
+    const saveCache=()=>fs.writeFileSync(cachePath,JSON.stringify(planCache,null,2));
     const groups=[{section:'',record:null,fields:snapshot.filter(f=>!f.section&&!f.filled&&!f.error&&!['upload','radio','checkbox'].includes(f.kind))}];
     for(const kind of ['education','experience']){
       for(let i=0;i<sources[kind].length;i++){
@@ -496,16 +568,27 @@ async function main(){
         groups.push({section,record:sources[kind][i],fields:snapshot.filter(f=>f.section===section&&!f.filled&&!f.error&&!['upload','radio','checkbox'].includes(f.kind))});
       }
     }
+    let cachedAnswers=0;
     for(const group of groups){
       if(!group.fields.length)continue;
+      const pending=[];
+      for(const f of group.fields){
+        const cached=planCache.fields[cacheKey(f)];
+        if(cached?.kind==='action'&&cached.action&&cached.action.confidence==='high'){
+          actions.push(cached.action);cachedAnswers++;
+        }else if(cached?.kind==='unresolved'&&cached.issue){
+          audit.unresolved.push(cached.issue);cachedAnswers++;
+        }else pending.push(f);
+      }
+      if(!pending.length){progress(group.section||'General','reusing '+group.fields.length+' cached answers');continue}
       if(!inTime()||costsExhausted()){
         audit.errors.push({section:group.section,reason:'Hard job time/token/API-call budget reached; remaining rows not planned'});
         progress('BUDGET','stopping further AI requests');
         break;
       }
-      progress(group.section||'General','planning '+group.fields.length+' fields');
+      progress(group.section||'General','planning '+pending.length+' uncached fields');
       try{
-        const requestData=JSON.stringify({section:group.section,fields:group.fields,record:group.record,profile,answers});
+        const requestData=JSON.stringify({section:group.section,fields:pending,record:group.record,profile,answers});
         const expectedInput=Math.ceil(requestData.length/3)+500;
         if(usage.totalTokens+expectedInput+KULA_LIMITS.maxCompletionTokens>KULA_LIMITS.maxTotalTokens){
           audit.errors.push({section:group.section,reason:'Projected request would exceed model-token budget'});
@@ -524,17 +607,26 @@ async function main(){
         usage.totalTokens+=response.usage?.total_tokens||(expectedInput+KULA_LIMITS.maxCompletionTokens);
         if(!response.choices?.[0]?.message?.content)throw Error('Model returned no parsable content');
         const plan=JSON.parse(response.choices[0].message.content);
-        const allowed=new Set(group.fields.map(f=>f.id));
+        const allowed=new Set(pending.map(f=>f.id));
         const addressed=new Set();
         for(const action of Array.isArray(plan.actions)?plan.actions:[]){
-          if(allowed.has(action.id)&&!addressed.has(action.id)){actions.push(action);addressed.add(action.id)}
+          if(allowed.has(action.id)&&!addressed.has(action.id)){
+            actions.push(action);addressed.add(action.id);
+            const field=pending.find(f=>f.id===action.id);
+            planCache.fields[cacheKey(field)]={kind:'action',action};
+          }
         }
         for(const issue of Array.isArray(plan.unresolved)?plan.unresolved:[]){
-          if(allowed.has(issue.id)&&!addressed.has(issue.id)){audit.unresolved.push(issue);addressed.add(issue.id)}
+          if(allowed.has(issue.id)&&!addressed.has(issue.id)){
+            audit.unresolved.push(issue);addressed.add(issue.id);
+            const field=pending.find(f=>f.id===issue.id);
+            planCache.fields[cacheKey(field)]={kind:'unresolved',issue};
+          }
         }
-        for(const field of group.fields){
+        for(const field of pending){
           if(!addressed.has(field.id))audit.unresolved.push({id:field.id,section:group.section,reason:'AI omitted this field; not filled'});
         }
+        saveCache();
       }catch(e){
         audit.errors.push({section:group.section,reason:'Planning failed: '+String(e.message).slice(0,180)});
         progress(group.section||'General','AI planning error; continuing to next CV row within call budget');
@@ -542,6 +634,7 @@ async function main(){
       }
     }
     const companySupported=employerSupported;
+    audit.currentEmploymentReview=[];
     progress('FILL','applying '+actions.length+' verified actions');
     for(const action of actions){
       if(!inTime()){audit.errors.push({reason:'Hard 9-minute runtime limit reached; remaining fields not attempted'});progress('BUDGET','stopping browser actions');break}
@@ -557,6 +650,11 @@ async function main(){
       const record=match?sources[match[1].toLowerCase()]?.[Number(match[2])-1]:null;
       if(match&&!record){audit.unresolved.push({id:field.id,reason:'No matching CV record'});continue}
       const value=action.value.trim();
+      if(field.kind==='date'&&/^(present|current|ongoing)$/i.test(value)){
+        audit.currentEmploymentReview.push({id:field.id,section:field.section,
+          reason:'Source indicates current employment; leave End Date blank unless Kula has an explicit current-employment checkbox'});
+        continue;
+      }
       if(field.placeholder==='Search company'&&record&&!companySupported(record,value)){
         audit.unresolved.push({id:field.id,reason:'Company suggestion not supported by matching CV record',suggested:value});
         continue;
@@ -566,8 +664,13 @@ async function main(){
         if(field.kind==='autocomplete'){
           let result={status:'UNRESOLVED',reason:'No candidate tried'};
           const queries=kulaQueries(field,value,record);
+          const approvedTargets=kulaApprovedTargets(field,value,record);
           for(const query of queries){
-            result=await chooseKulaSuggestion(page,loc,query,{isLocation:/Search city, state or country/i.test(field.placeholder)});
+            if(!inTime())break;
+            result=await chooseKulaSuggestion(page,loc,query,{
+              isLocation:/Search city, state or country/i.test(field.placeholder),
+              approvedTargets
+            });
             if(result.status==='SELECTED')break;
           }
           if(result.status==='SELECTED')audit.filled.push({id:field.id,section:field.section,field:field.placeholder,value:result.value,status:'VERIFIED_OPTION'});
@@ -630,7 +733,7 @@ async function main(){
       filledThisRun:audit.filled.length,filledTotal:audit.fieldStatus.filled,controls:audit.fieldStatus.total,
       missingBySection:Object.fromEntries([...new Set(audit.fieldStatus.missing.map(f=>f.section||'General'))].map(k=>[k,audit.fieldStatus.missing.filter(f=>(f.section||'General')===k).map(f=>f.placeholder||f.label)])),
       errors:audit.errors.length,existingCompanyReviews:audit.reviewExisting.length,
-      elapsedSeconds:Math.round((Date.now()-startedAt)/1000),modelUsage:usage,limits:KULA_LIMITS};
+      elapsedSeconds:Math.round((Date.now()-startedAt)/1000),modelUsage:usage,cacheReused:cachedAnswers,currentEmploymentReview:audit.currentEmploymentReview,limits:KULA_LIMITS};
     const auditPath=path.join(__dirname,'kula-audit-latest.json');
     fs.writeFileSync(auditPath,JSON.stringify(audit,null,2));
     progress('DONE','audit saved; no submission attempted');
