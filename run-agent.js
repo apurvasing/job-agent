@@ -156,9 +156,14 @@ async function openApplication(initial,{easyOnly=false}={}) {
       return false;
     }
 
-    if (await easyFormReady()) {
+    const initialEasyState=await inspectEasyApply(page);
+    if (initialEasyState.ready) {
       console.log('Existing Easy Apply form detected.');
       return 'easy';
+    }
+    if (initialEasyState.dialogs?.some(d=>d.modal)) {
+      console.log('EASY APPLY DIAGNOSTIC:',JSON.stringify(initialEasyState,null,2));
+      stop('A visible LinkedIn dialog is open, but it is not a verified Easy Apply form. Resolve/inspect it manually; no additional click attempted.');
     }
     const easy = page.getByRole('button', { name: /^Easy Apply(?:\s|$)/i });
     for (let i = 0; i < await easy.count(); i++) {
