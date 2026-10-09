@@ -439,7 +439,7 @@ async function main(){
   // option if the verified replacement is unavailable.
   if(process.argv.includes('--correct-amadeus-industry')){
     const report={mode:'CORRECT_AMADEUS_INDUSTRY',modelCalls:0,modelTokens:0,
-      section:'Experience #2',desired:'IT Services and IT Consulting',queries:[],status:'NOT_ATTEMPTED'};
+      section:'Experience #2',desired:'Information Technology & Services',queries:[],status:'NOT_ATTEMPTED'};
     const source=Array.isArray(cv.experience)?cv.experience[1]:null;
     if(!source||!/\bamadeus\b/i.test(JSON.stringify(source))){
       report.status='SOURCE_RECORD_MISMATCH';
@@ -468,7 +468,7 @@ async function main(){
     }
     const optionSelector='div[data-active],div[class*="css-1pqveun"]';
     const dialogs=page.locator('section.chakra-popover__content[role="dialog"]:visible');
-    const probes=['IT Services and IT Consulting','IT Services','IT Consulting','Information Technology'];
+    const probes=['Information Technology','Information Technology & Services'];
     const chooseExact=async (search,approved)=>{
       await loc.fill(search,{timeout:4500});
       let choices=[];
@@ -508,7 +508,7 @@ async function main(){
         if(rollback.ok){
           report.status='ORIGINAL_RESTORED';
           report.value=rollback.retained;
-          report.reason=report.reason||'Preferred IT Services and IT Consulting category was not available; original selection restored.';
+          report.reason=report.reason||'Preferred Information Technology & Services category was not available; original selection restored.';
         }else{
           report.status='NEEDS_MANUAL_REVIEW';
           report.value=await loc.inputValue();
