@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const readline = require("readline/promises");
 const { stdin, stdout } = require("process");
 const ANSWERS_FILE = "screening_answers.json";
+const { loadCheckpoint, saveCheckpoint, validateProgress } = require("./linkedin-checkpoint");
 function questionKey(s) { return String(s).toLowerCase().replace(/\*/g, "").replace(/\s+/g, " ").trim().replace(/[?.!]+$/, ""); }
 function loadAnswers() {
   if (!fs.existsSync(ANSWERS_FILE)) return {};
@@ -246,6 +247,30 @@ async function uploadTailoredResume(page, isApplicationControl) {
       norm(currentTitle[1]) !== norm(job.company)) {
     throw new Error(`JOB MISMATCH: browser=${await page.title()} [${pageJobId || "no id"}] vs prepared=${job.title} | ${job.company} [${savedJobId || "no id"}]. Upload blocked.`);
   }
+  // Verify the prepared CV/audit even when resuming beyond the resume page.
+  // Browser state is authoritative; a checkpoint never authorizes skipping
+  // steps, filling stale form fields, or assuming an uploaded CV is correct.
+  const { resumePath: checkpointPdf } = getTailoredResumePath();
+  const priorState = loadCheckpoint(job, checkpointPdf);
+  if (priorState.mismatch) console.log("IGNORING STALE CHECKPOINT:",priorState.mismatch);
+  else if (priorState.checkpoint) {
+    const c=priorState.checkpoint;
+    console.log("SAVED APPLICATION CHECKPOINT:",c.step+"/"+c.total,
+      "|",c.status,"|",c.updatedAt);
+  } else {
+    console.log("NO SAVED APPLICATION CHECKPOINT — WILL CAPTURE LIVE LINKEDIN PROGRESS");
+  }
+  function recordProgress(progress,status='IN_PROGRESS',note='') {
+    const { record, filename } = saveCheckpoint(job,checkpointPdf,progress,status,note);
+    console.log("CHECKPOINT SAVED:",record.step+"/"+record.total,"|",record.status);
+    return record;
+  }
+  function progressFromVerifiedState(state) {
+    const m=String(state?.progress||"").match(/^(\d+)\s*\/\s*(\d+)\s+pages?$/i);
+    if(!m)throw new Error("Cannot checkpoint: application page progress not positively identified.");
+    return validateProgress({step:Number(m[1]),total:Number(m[2])});
+  }
+
   function expectedCompensationLPA() {
     const location = String(job.location || job.jobLocation || "").toLowerCase();
     const ncr = /gurugram|gurgaon|delhi|noida|faridabad|ghaziabad|ncr/.test(location);
@@ -835,34 +860,28 @@ async function uploadTailoredResume(page, isApplicationControl) {
   // MAIN MULTI-STAGE LOOP
   // ==================================================
 
-  for (
-    let stage = 1;
-    stage <= MAX_STAGES;
-    stage++
-  ) {
-
-    console.log(
-      "\n================================"
-    );
-
-    console.log(
-      "APPLICATION STAGE:",
-      stage
-    );
-
-    console.log(
-      "================================"
-    );
-
+  for (let pass = 1; pass <= MAX_STAGES; pass++) {
     await page.waitForTimeout(1000);
-    const formState=await verifiedApplicationState();
-    if(!formState.ready) {
-      console.log('STOP: Easy Apply surface is no longer verifiable:',JSON.stringify(formState));
-      console.log('No further fields touched, and no submission performed.');
+    const formState = await verifiedApplicationState();
+    if (!formState.ready) {
+      console.log("STOP: Easy Apply surface is no longer verifiable:",JSON.stringify(formState));
+      console.log("Saved checkpoint is unchanged. No fields touched and no submission.");
       process.exit(0);
     }
-    console.log('VERIFIED APPLICATION:',formState.heading||job.company,
-      '|',formState.progress,'|',formState.section);
+    const live=progressFromVerifiedState(formState);
+    if(pass===1&&priorState.checkpoint) {
+      const saved=priorState.checkpoint;
+      console.log("RESUME CHECK:",saved.step+"/"+saved.total,"saved vs",
+        live.step+"/"+live.total,"currently visible");
+      if(saved.step!==live.step||saved.total!==live.total)
+        console.log("LIVE LINKEDIN STEP TAKES PRECEDENCE; previous checkpoint is advisory only.");
+    }
+    console.log("\n================================");
+    console.log("LIVE APPLICATION STEP:",live.step+"/"+live.total,"| pass",pass);
+    console.log("================================");
+    console.log("VERIFIED APPLICATION:",formState.heading||job.company,
+      "|",formState.progress,"|",formState.section);
+    recordProgress(live,'IN_PROGRESS','Observed and verified current live Easy Apply stage');
 
     // ----------------------------------------------
     // CAPTCHA / OTP SAFETY
@@ -885,7 +904,7 @@ async function uploadTailoredResume(page, isApplicationControl) {
       console.log(
         "\nSTOPPED FOR HUMAN CONTROL"
       );
-
+      recordProgress(live,'NEEDS_HUMAN_REVIEW','Complete CAPTCHA/OTP manually');
       process.exit(0);
     }
 
@@ -914,6 +933,7 @@ async function uploadTailoredResume(page, isApplicationControl) {
         console.log("STOPPED FOR MANUAL INSPECTION");
         console.log("\n=== SAFETY ===");
         console.log("SUBMIT APPLICATION WAS NOT CLICKED");
+        recordProgress(live,'NEEDS_RESUME_VERIFICATION','Resume upload could not be verified');
         process.exit(0);
       }
     }
@@ -976,7 +996,7 @@ const unknownQuestions =
       console.log(
         "SUBMIT APPLICATION WAS NOT CLICKED"
       );
-
+      recordProgress(live,'NEEDS_HUMAN_REVIEW','Required question or choice needs review');
       process.exit(0);
     }
 
@@ -994,6 +1014,9 @@ const unknownQuestions =
         console.log("REVIEW DETAILS AND SUBMIT MANUALLY IF APPROVED");
       }
       console.log("SUBMIT APPLICATION WAS NOT CLICKED");
+      recordProgress(live,tailoredResumeVerified?'AT_REVIEW_NOT_SUBMITTED':'NEEDS_RESUME_VERIFICATION',
+        tailoredResumeVerified?'Awaiting user review and manual submission':
+          'Verify selected resume manually; earlier upload proof is not persisted');
       process.exit(0);
     }
 
@@ -1022,14 +1045,22 @@ const unknownQuestions =
       console.log("CLICKING NEXT...");
 
       const before = await applicationProgress();
+      if(before.step!==live.step||before.total!==live.total)
+        throw new Error("Live step changed before Next click. No navigation attempted.");
       await nextButton.click();
       await page.waitForTimeout(1500);
       const after = await applicationProgress();
-      if (before.step === null || after.step === null || after.step <= before.step) {
-        console.log("STOP: Next did not confirm progression. Check required fields.");
+      const nextState=await verifiedApplicationState();
+      if(!nextState.ready || before.step===null || after.step===null ||
+         after.step!==before.step+1 || after.total!==before.total ||
+         String(nextState.progress).replace(/\s+/g,'')!==
+         (after.step+'/'+after.total+'pages')) {
+        console.log("STOP: Next did not confirm a valid next application stage.");
+        recordProgress(live,'NAVIGATION_UNVERIFIED','Next click did not yield a verified next page');
         console.log("SUBMIT APPLICATION WAS NOT CLICKED");
         process.exit(0);
       }
+      recordProgress({step:after.step,total:after.total},'IN_PROGRESS','Next stage verified after navigation');
       console.log("NEXT ADVANCED:", before.step, "=>", after.step);
       continue;
     }
@@ -1056,14 +1087,22 @@ const unknownQuestions =
       );
 
       const before = await applicationProgress();
+      if(before.step!==live.step||before.total!==live.total)
+        throw new Error("Live step changed before Review click. No navigation attempted.");
       await reviewButton.click();
       await page.waitForTimeout(1500);
       const after = await applicationProgress();
-      if (before.step === null || after.step === null || after.step <= before.step) {
-        console.log("STOP: Review did not confirm progression. Check required fields.");
+      const reviewState=await verifiedApplicationState();
+      if(!reviewState.ready||before.step===null||after.step===null||
+         after.step!==before.step+1||after.total!==before.total||
+         String(reviewState.progress).replace(/\s+/g,'')!==
+         (after.step+'/'+after.total+'pages')){
+        console.log("STOP: Review did not confirm a valid next application stage.");
+        recordProgress(live,'NAVIGATION_UNVERIFIED','Review click did not yield a verified next page');
         console.log("SUBMIT APPLICATION WAS NOT CLICKED");
         process.exit(0);
       }
+      recordProgress({step:after.step,total:after.total},'IN_PROGRESS','Review stage verified after navigation');
       console.log("REVIEW ADVANCED:", before.step, "=>", after.step);
       continue;
     }
@@ -1089,7 +1128,7 @@ const unknownQuestions =
     console.log(
       "SUBMIT APPLICATION WAS NOT CLICKED"
     );
-
+    recordProgress(live,'NEEDS_HUMAN_REVIEW','No safe next/review control found');
     process.exit(0);
   }
 
@@ -1104,7 +1143,7 @@ const unknownQuestions =
   console.log(
     "Agent stopped after",
     MAX_STAGES,
-    "stages."
+    "processing passes. Resume uses LinkedIn's live step."
   );
 
   console.log(
