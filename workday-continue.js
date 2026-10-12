@@ -3,7 +3,7 @@
 // account creation, or final submission. Explicit human answer required
 // for past Alphabet employment; never infer it from a CV.
 const readline=require('node:readline');
-const {fillDiscoveredRequired,locate,phoneTypeArg}=require('./workday-fields');
+const {fillDiscoveredRequired,locate,phoneTypeArg,phoneTypeMatches}=require('./workday-fields');
 
 const normalize=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 function fail(message){throw new Error(message);}
@@ -303,9 +303,7 @@ async function advanceMyInformation(page,deps,argv=[]){
   if(pending.length)fail('Other required fields remain: '+pending.join(', '));
   const sourceField=await locate(page,'source'),typeField=await locate(page,'phoneType');
   const expectedType=phoneTypeArg(argv);
-  const validType=expectedType==='mobile'
-    ? /^(mobile|mobile phone|cell phone|cellular)$/i.test(typeField.selection||'')
-    : normalize(typeField.selection||'')===expectedType;
+  const validType=phoneTypeMatches(typeField.selection,expectedType);
   if(!sourceField.ready||normalize(sourceField.selection)!=='linkedin'||
      !typeField.ready||!validType)
     fail('Required Workday dropdown selections were not retained. No navigation.');
