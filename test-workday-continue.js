@@ -1,0 +1,56 @@
+'use strict';
+// Run: node test-workday-continue.js
+// No Chrome, Workday requests, credential reads, or form changes.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {advanceMyInformation,alphabetQuestion,explicitHistory}=
+  require('./workday-continue');
+const source=fs.readFileSync(require.resolve('./workday-continue'),'utf8');
+assert.ok(alphabetQuestion('Have you ever worked with Alphabet as Temp/Vendor/Contractor, or as a full-time employee?*'));
+assert.ok(!alphabetQuestion('Have you ever accepted a severance payment?*'));
+assert.equal(explicitHistory([]),null);
+assert.equal(explicitHistory(['--alphabet-history=yes']),'yes');
+assert.equal(explicitHistory(['--alphabet-history=no']),'no');
+assert.throws(()=>explicitHistory(['--alphabet-history=guess']));
+assert.throws(()=>explicitHistory(['--alphabet-history=yes','--alphabet-history=no']));
+assert.ok(source.includes("getByRole('button',{name:/^save and continue$/i})"),
+  'Only the exact Save and Continue button can advance this stage');
+assert.ok(!/getByRole\('button',\{name:\/\^submit/i.test(source),
+  'Never match final Submit');
+assert.ok(source.includes("prepared();"),'Audited CV identity gate required');
+assert.ok(source.includes("markRadio(page)"),'Explicit Yes/No question guard required');
+assert.ok(source.includes("verifyPhone(page)"),'Phone code must be positively verified');
+assert.ok(source.includes("No form changes"),'Pause on unrecognized stage');
+let buttonClicks=0;
+const page={
+  url:()=> 'https://google.wd501.myworkdayjobs.com/en-US/GOCJobs/job/IN-BLR-BCPV/x_JR4941/apply/applyManually',
+  getByRole:()=>({
+    count:async()=>1,isVisible:async()=>true,isEnabled:async()=>true,
+    click:async()=>{buttonClicks++;}
+  })
+};
+const common={validUrl:()=>true,prepared:()=>({roleTitle:'Product Manager - Applied AI and Engineering'}),
+  inspect:async()=>({
+    closed:false,password:false,security:false,
+    activeRole:'Product Manager - Applied AI and Engineering',
+    view:'My Experience',buttons:['Save and Continue'],
+    radioGroups:[],fields:[],requiredPending:[]
+  })};
+(async()=>{
+  await assert.rejects(()=>advanceMyInformation(page,common,[]),/Only My Information is automated/i);
+  assert.equal(buttonClicks,0);
+  const unknown={...common,inspect:async()=>({
+    closed:false,password:false,security:false,
+    activeRole:'Product Manager - Applied AI and Engineering',
+    view:'My Information',buttons:['Save and Continue'],
+    radioGroups:[{question:'Have you ever worked in a regulated industry?',options:['Yes','No'],answered:false}],
+    fields:[],requiredPending:[]
+  })};
+  await assert.rejects(()=>advanceMyInformation(page,unknown,[]),/Unexpected Yes\/No question/);
+  assert.equal(buttonClicks,0);
+  await assert.rejects(()=>advanceMyInformation(page,{
+    ...common,prepared:()=>({roleTitle:'Other Job'})
+  },[]),/title differs from audited CV/);
+  assert.equal(buttonClicks,0);
+  console.log('PASS: Workday question selection, explicit answer validation, identity and no-submit guards.');
+})().catch(e=>{console.error(e);process.exitCode=1;});
