@@ -5,6 +5,13 @@ const fs=require('node:fs');
 const {experience,checkStage,SECTION_TITLES}=require('./workday-experience');
 const source=fs.readFileSync(require.resolve('./workday-experience'),'utf8');
 const dateModule=require('./workday-date-controls');
+const continueSource=fs.readFileSync(require.resolve('./workday-continue'),'utf8');
+assert.ok(continueSource.includes('Save and Continue BLOCKED: unanswered or invalid fields'),
+ 'Save and Continue must be blocked on missing or invalid fields');
+assert.ok(continueSource.includes('if(remaining.length||validation.length)'),
+ 'Navigation is blocked until visible unanswered and invalid fields are resolved');
+assert.ok(source.includes('navigationAllowed:false'),
+ 'Setup must never authorize navigation with unverified Workday sections');
 const workfillSource=fs.readFileSync(require.resolve('./workday-workfill'),'utf8');
 assert.ok(dateModule.matches('Month','November',{month:11,year:2021}));
 assert.ok(dateModule.matches('Month','Nov',{month:11,year:2021}));
