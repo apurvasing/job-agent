@@ -112,7 +112,7 @@ async function fillNumericSpinbutton(page,label,pos,date){
    return {done:false,reason:'Numeric '+label+' was not committed',attrs};
  return {done:true,method:'numeric spinbutton committed and verified'};
 }
-async function choose(page,label,pos,date){
+async function choose(page,label,pos,date,allowPandoraStartYearRepair=false){
  const field=page.locator(loc(label,pos));
  if(await field.count()!==1)return {done:false,reason:'Date input not unique: '+label};
  if(await field.isDisabled())return {done:false,reason:'Date input disabled: '+label};
@@ -120,12 +120,17 @@ async function choose(page,label,pos,date){
  if(before===null)return {done:false,reason:'Cannot read '+label};
  if(clean(before)){
    if(matches(label,before,date))return {done:true,method:'existing'};
-   // An incorrect numeric year can be repaired only for a narrowly
-   // confirmed historical start-year field. Never alter other existing dates.
-   if(label==='Year' && pos===0 && date.year===2010 &&
-      /^\\d{4}$/.test(clean(before)) ){
-     return {done:false,reason:'Conflicting existing Year value; manual correction required',
-       observed:clean(before),expected:'2010',diagnostic:await diagnose(page,label,pos)};
+   // Correct a conflicting year ONLY for Pandora's audited January 2010
+   // start date, after the caller has verified the exact employment card.
+   if(allowPandoraStartYearRepair && label==='Year' && pos===0 &&
+      date.year===2010 && date.month===1 && /^\\d{4}$/.test(clean(before))){
+     await field.fill('2010',{timeout:5000});
+     await field.press('Tab',{timeout:3000});
+     const retained=await field.inputValue().catch(()=>'');
+     if(matches('Year',retained,date))
+       return {done:true,method:'verified Pandora 2010 year correction'};
+     return {done:false,reason:'Pandora start year correction not retained',
+       observed:retained,expected:'2010',diagnostic:await diagnose(page,label,pos)};
    }
    return {done:false,reason:'Conflicting existing '+label+' value; preserved',
      observed:clean(before),expected:label==='Year'?String(date.year):String(date.month)};
@@ -165,12 +170,12 @@ async function choose(page,label,pos,date){
     options:options.choices,
     diagnostic:await diagnose(page,label,pos)};
 }
-async function chooseMonthYear(page,stage,date){
+async function chooseMonthYear(page,stage,date,allowPandoraStartYearRepair=false){
  if(!date?.month||!date?.year)return {done:false,reason:'CV date missing'};
  const pos=stage==='start'?0:1;
  const m=await choose(page,'Month',pos,date);
  if(!m.done)return {done:false,reason:'Month: '+m.reason,options:m.options,diagnostic:m.diagnostic};
- const y=await choose(page,'Year',pos,date);
+ const y=await choose(page,'Year',pos,date,allowPandoraStartYearRepair);
  if(!y.done)return {done:false,reason:'Year: '+y.reason,options:y.options,diagnostic:y.diagnostic};
  const mon=await page.locator(loc('Month',pos)).inputValue().catch(()=>'');
  const yr=await page.locator(loc('Year',pos)).inputValue().catch(()=>'');
