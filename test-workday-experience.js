@@ -55,8 +55,13 @@ assert.ok(source.includes("item.setInputFiles([pdf]"),
   'Hidden multi-file input must receive exactly one verified PDF');
 assert.ok(source.includes("argv.includes('--setup')"),
   'One-shot setup should orchestrate CV-backed work, upload, then education');
-assert.ok(source.includes("if(!work.done)stop("),
-  'One-shot setup must halt before upload when work history is incomplete');
+assert.ok(source.includes("if(!work.done){"),
+  'Incomplete Workday employment entry must be reported');
+assert.ok(source.includes("const resume=await uploadAuditedCV")==false &&
+          source.includes("resume=await uploadAuditedCV(page,manifest)"),
+  'Setup must continue to independent CV upload after partial work');
+assert.ok(source.includes("unresolved.push({section:'Skills'"),
+  'Unverified skill selection must be reported without fabricating entries');
 assert.ok(source.includes("argv.includes('--open-education')"),
   'Education form opener must be reachable');
 assert.ok(source.includes("candidates=before.adds.filter(a=>a.section==='education')"),
