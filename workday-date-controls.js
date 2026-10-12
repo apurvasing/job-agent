@@ -1,0 +1,113 @@
+'use strict';
+// Guarded month/year chooser for an already open Workday job-history entry.
+// Does not navigate or select dates absent from the audited CV.
+const MONTHS=['','January','February','March','April','May','June',
+ 'July','August','September','October','November','December'];
+const clean=x=>String(x||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
+function matches(label,value,date){
+ const v=clean(value).toLowerCase();
+ if(label==='Year')return v===String(date.year);
+ return [MONTHS[date.month],MONTHS[date.month].slice(0,3),
+  String(date.month),String(date.month).padStart(2,'0')]
+  .some(x=>x.toLowerCase()===v);
+}
+function loc(label,pos){
+ if(!['Month','Year'].includes(label)||![0,1].includes(pos))
+   throw Error('Unsafe date-field selector');
+ return '[data-jobagent-work-'+label.toLowerCase()+'="'+pos+'"]';
+}
+async function diagnose(page,label,pos){
+ return page.evaluate(({label,pos})=>{
+  const visible=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+  const text=e=>String(e?.innerText||'').replace(/\s+/g,' ').trim().slice(0,80);
+  const el=document.querySelector('[data-jobagent-work-'+label.toLowerCase()+'="'+pos+'"]');
+  if(!el||!visible(el))return {found:false,label,pos};
+  const attrs={};
+  for(const k of ['role','type','readonly','placeholder','aria-label','aria-haspopup',
+       'aria-controls','aria-expanded','data-automation-id']){
+    const v=el.getAttribute(k);if(v)attrs[k]=v.slice(0,100);
+  }
+  const surroundings=[];
+  for(let p=el.parentElement,n=0;p&&n<5;p=p.parentElement,n++){
+    surroundings.push({level:n,automation:(p.getAttribute('data-automation-id')||'').slice(0,70),
+      buttons:[...p.querySelectorAll('button,[role="button"]')].filter(visible)
+        .map(e=>text(e)||e.getAttribute('aria-label')||e.getAttribute('title')||'')
+        .filter(Boolean).slice(0,6),inputs:p.querySelectorAll('input').length});
+  }
+  const options=[...document.querySelectorAll('[role="option"],[role="listbox"],[role="dialog"]')]
+    .filter(visible).slice(0,28).map(e=>({
+      role:e.getAttribute('role'),text:text(e),automation:(e.getAttribute('data-automation-id')||'').slice(0,55)
+    }));
+  return {found:true,label,pos,attrs,surroundings,options};
+ },{label,pos});
+}
+async function findOption(page,label,date){
+ return page.evaluate(({label,date})=>{
+  const visible=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'&&
+    getComputedStyle(e).display!=='none';
+  const t=e=>String(e?.innerText||e?.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim();
+  const months=['','January','February','March','April','May','June',
+   'July','August','September','October','November','December'];
+  const valid=label==='Year'?[String(date.year)]:
+   [months[date.month],months[date.month].slice(0,3),String(date.month),String(date.month).padStart(2,'0')];
+  const overlay=[...document.querySelectorAll('[role="listbox"],[role="menu"],[data-automation-id*="dropdown"],[data-automation-id*="popper"]')].filter(visible);
+  const items=[...document.querySelectorAll('[role="option"],[role="menuitem"]')].filter(visible);
+  for(const root of overlay)items.push(...[...root.querySelectorAll('li')].filter(visible));
+  const unique=[...new Set(items)].filter(e=>!e.closest('[role="grid"],[role="gridcell"],[role="row"]'));
+  const leaf=unique.filter(e=>!unique.some(other=>e!==other&&e.contains(other)&&t(e)===t(other)));
+  const matches=leaf.filter(e=>valid.some(v=>v.toLowerCase()===t(e).toLowerCase()));
+  if(matches.length===1)matches[0].setAttribute('data-jobagent-selected-date-option','1');
+  return {matching:matches.length,choices:leaf.map(t).filter(Boolean).slice(0,30)};
+ },{label,date});
+}
+async function choose(page,label,pos,date){
+ const field=page.locator(loc(label,pos));
+ if(await field.count()!==1)return {done:false,reason:'Date input not unique: '+label};
+ if(await field.isDisabled())return {done:false,reason:'Date input disabled: '+label};
+ const before=await field.inputValue().catch(()=>null);
+ if(before===null)return {done:false,reason:'Cannot read '+label};
+ if(clean(before)){
+   if(matches(label,before,date))return {done:true,method:'existing'};
+   return {done:false,reason:'Conflicting existing '+label+' value; preserved'};
+ }
+ try{await field.click({timeout:4500});}catch{
+   return {done:false,reason:'Could not open '+label,diagnostic:await diagnose(page,label,pos)};
+ }
+ await page.waitForTimeout(200);
+ let options=await findOption(page,label,date);
+ if(options.matching===0 && await field.getAttribute('readonly')===null){
+   try{
+     await field.fill(label==='Month'?MONTHS[date.month]:String(date.year),{timeout:3000});
+     await page.waitForTimeout(300);
+     options=await findOption(page,label,date);
+   }catch{}
+ }
+ if(options.matching===1){
+   const opt=page.locator('[data-jobagent-selected-date-option="1"]');
+   if(await opt.count()===1&&await opt.isVisible().catch(()=>false)){
+     try{await opt.click({timeout:4000});}catch{}
+     await page.waitForTimeout(300);
+   }
+ }
+ const after=await field.inputValue().catch(()=>'');
+ if(matches(label,after,date))return {done:true,method:'dropdown/typed committed'};
+ return {done:false,reason:options.matching>1?
+    'Multiple matching '+label+' options; refused to guess':
+    label+' did not commit; inspect calendar/dropdown',
+    options:options.choices,
+    diagnostic:await diagnose(page,label,pos)};
+}
+async function chooseMonthYear(page,stage,date){
+ if(!date?.month||!date?.year)return {done:false,reason:'CV date missing'};
+ const pos=stage==='start'?0:1;
+ const m=await choose(page,'Month',pos,date);
+ if(!m.done)return {done:false,reason:'Month: '+m.reason,options:m.options,diagnostic:m.diagnostic};
+ const y=await choose(page,'Year',pos,date);
+ if(!y.done)return {done:false,reason:'Year: '+y.reason,options:y.options,diagnostic:y.diagnostic};
+ const mon=await page.locator(loc('Month',pos)).inputValue().catch(()=>'');
+ const yr=await page.locator(loc('Year',pos)).inputValue().catch(()=>'');
+ if(!matches('Month',mon,date)||!matches('Year',yr,date))
+   return {done:false,reason:'Date selection did not persist'};
+ return {done:true,monthMethod:m.method,yearMethod:y.method};
+}
+module.exports={chooseMonthYear,matches,diagnose};
