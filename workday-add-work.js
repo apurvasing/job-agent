@@ -5,7 +5,9 @@
 const {safeRecord,fillOpenWork}=require('./workday-workfill');
 const {matches}=require('./workday-date-controls');
 const {openEmptyWorkSection}=require('./workday-work-state');
-const norm=s=>String(s||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim().toLowerCase();
+const norm=s=>String(s||'').normalize('NFKC').replace(/\u00a0/g,' ')
+ .replace(/[\u2010-\u2015]/g,'-').replace(/[^\p{L}\p{N}]+/gu,' ')
+ .replace(/\s+/g,' ').trim().toLowerCase();
 function fail(m){throw Error(m);}
 function recordList(){
  const first=safeRecord(0);
@@ -75,8 +77,15 @@ function cardRecordIndex(card,records){
    fail('An existing Work Experience entry has only one identity field; review rather than overwrite.');
  const hits=records.map((r,i)=>({r,i})).filter(x=>
    norm(x.r.company)===norm(card.company)&&norm(x.r.title)===norm(card.title));
- if(hits.length!==1)
-   fail('An existing Work Experience entry cannot be uniquely matched to audited CV; no new job added.');
+ if(hits.length!==1){
+   // Never infer identity by list position. Report the actual visible identity,
+   // plus close company/title candidates, so Workday normalization can be fixed.
+   const candidateCompanies=records.filter(r=>norm(r.company)===norm(card.company))
+     .map(r=>({company:r.company,title:r.title}));
+   fail('An existing Work Experience entry cannot be uniquely matched to audited CV; no new job added. '+
+     JSON.stringify({visible:{company:card.company,title:card.title},
+       matchingCompanyCandidates:candidateCompanies,visibleCardIndex:card.index}));
+ }
  return hits[0].i;
 }
 function cardComplete(card,record){
