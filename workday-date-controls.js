@@ -60,6 +60,40 @@ async function findOption(page,label,date){
   return {matching:matches.length,choices:leaf.map(t).filter(Boolean).slice(0,30)};
  },{label,date});
 }
+async function fillNumericSpinbutton(page,label,pos,date){
+ const field=page.locator(loc(label,pos));
+ if(await field.count()!==1)return {done:false,reason:'No uniquely located '+label};
+ const attrs=await field.evaluate(e=>({
+   tag:e.tagName.toLowerCase(),type:e.type||'',role:e.getAttribute('role')||'',
+   automation:e.getAttribute('data-automation-id')||'',
+   readOnly:!!e.readOnly,disabled:!!e.disabled
+ }));
+ if(attrs.tag!=='input'||attrs.disabled||attrs.readOnly ||
+    !(attrs.type==='number'||attrs.role==='spinbutton'))
+    return {done:false,reason:'Not an editable numeric '+label+' spinbutton',attrs};
+ // Workday's dateSectionMonth-input is numeric. Passing "November" to
+ // input[type=number] empties it; we must pass 11 instead.
+ const numeric=label==='Month'?String(date.month):String(date.year);
+ if(!/^\d+$/.test(numeric))return {done:false,reason:'Audited month/year not numeric'};
+ try{
+   await field.fill(numeric,{timeout:5000});
+ }catch(e){
+   return {done:false,reason:'Numeric '+label+' fill failed: '+
+     String(e.message||e).split('\n')[0].slice(0,130),attrs};
+ }
+ let value=await field.inputValue().catch(()=>'');
+ if(!matches(label,value,date))
+   return {done:false,reason:'Numeric '+label+' not retained after fill',
+     attrs,retained:!!clean(value)};
+ // Workday date widgets often only commit the controlled state after blur.
+ // Verify again after focus moves, not just immediately after fill.
+ try{await field.press('Tab',{timeout:3000});}catch{}
+ await page.waitForTimeout(180);
+ value=await field.inputValue().catch(()=>'');
+ if(!matches(label,value,date))
+   return {done:false,reason:'Numeric '+label+' lost after blur',attrs};
+ return {done:true,method:'numeric spinbutton committed and verified'};
+}
 async function choose(page,label,pos,date){
  const field=page.locator(loc(label,pos));
  if(await field.count()!==1)return {done:false,reason:'Date input not unique: '+label};
@@ -70,6 +104,13 @@ async function choose(page,label,pos,date){
    if(matches(label,before,date))return {done:true,method:'existing'};
    return {done:false,reason:'Conflicting existing '+label+' value; preserved'};
  }
+ const numeric=await fillNumericSpinbutton(page,label,pos,date);
+ if(numeric.done)return numeric;
+ // Do not pursue the calendar if a numeric value was typed but rejected:
+ // the field state may have changed and must be reviewed first.
+ if(numeric.retained)
+   return {done:false,reason:numeric.reason,
+     diagnostic:await diagnose(page,label,pos)};
  try{await field.click({timeout:4500});}catch{
    return {done:false,reason:'Could not open '+label,diagnostic:await diagnose(page,label,pos)};
  }
