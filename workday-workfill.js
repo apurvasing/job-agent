@@ -70,8 +70,8 @@ function safeRecord(index){
     index,total:cv.experience.length};
 }
 // Marks only unambiguous existing inputs. Never reads values into printed logs.
-async function mapWorkForm(page){
-  return page.evaluate(()=>{
+async function mapWorkForm(page,scoped=false){
+  return page.evaluate(scoped=>{
     const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
     const label=e=>{
       const clean=s=>String(s||'').replace(/\s+/g,' ').trim();
@@ -86,7 +86,15 @@ async function mapWorkForm(page){
       }
       return '';
     };
-    const elements=[...document.querySelectorAll('input,textarea,select')].filter(vis)
+    const root=scoped?document.querySelector('[data-jobagent-work-entry-target="1"]'):document;
+    if(!root)return {error:'Selected Work Experience entry marker disappeared'};
+    // Clear stale locator tags from earlier entries before assigning this
+    // entry's fields. Never mark an input in a different job card.
+    for(const e of document.querySelectorAll('[data-jobagent-work-job-title],[data-jobagent-work-company],[data-jobagent-work-role-description],[data-jobagent-work-i-currently-work-here],[data-jobagent-work-location],[data-jobagent-work-month],[data-jobagent-work-year]')){
+      for(const attr of [...e.attributes].map(a=>a.name).filter(n=>n.startsWith('data-jobagent-work-')))
+        e.removeAttribute(attr);
+    }
+    const elements=[...root.querySelectorAll('input,textarea,select')].filter(vis)
       .filter(e=>e.type!=='hidden'&&e.type!=='file');
     const match={};
     for(const name of ['Job Title','Company','Role Description','I currently work here',
@@ -102,7 +110,7 @@ async function mapWorkForm(page){
       }))};
     }
     return match;
-  });
+  },scoped);
 }
 function key(name){return '[data-jobagent-work-'+name.toLowerCase().replace(/[^a-z]+/g,'-')+']';}
 async function fillOne(page,name,value,kind='text'){
@@ -133,19 +141,22 @@ async function fillOne(page,name,value,kind='text'){
     fail('Workday did not retain '+name+'.');
   console.log('WORK HISTORY FILLED:',name,'(verified; content withheld)');
 }
-async function fillMonthYear(page,startOrEnd,date){
+async function fillMonthYear(page,startOrEnd,date,scoped=false){
   // Date fields in this Workday tenant are controlled widgets. Direct
   // input.fill() can reset the month. Use only exact option selection.
-  await mapWorkForm(page);
+  const mapped=await mapWorkForm(page,scoped);
+  if(mapped.error)fail(mapped.error);
   return chooseMonthYear(page,startOrEnd,date);
 }
 async function fillOpenWork(page,deps,argv=[]){
   const {checkStage}=deps;
-  if(argv.some(a=>!/^--work-index=\d+$/.test(a)))
+  if(argv.some(a=>a!=='--scoped'&&!/^--work-index=\d+$/.test(a)))
     fail('Usage: --experience --fill-work [--work-index=0]');
   const {manifest}=await checkStage(page,deps);
   const i=workIndex(argv),record=safeRecord(i);
-  const form=await mapWorkForm(page);
+  const scoped=argv.includes('--scoped');
+  const form=await mapWorkForm(page,scoped);
+  if(form.error)fail(form.error);
   if(form['Job Title'].count!==1||form.Company.count!==1||
      form['Role Description'].count!==1||form['I currently work here'].count!==1)
     fail('Existing Work Experience form is not uniquely recognized. '+JSON.stringify(form));
@@ -165,9 +176,9 @@ async function fillOpenWork(page,deps,argv=[]){
     console.log('WORK HISTORY PARTIALLY FILLED. No Add Another, Next or Submit.');
     return {partial:true,reason:'Dates not parsed'};
   }
-  await mapWorkForm(page);
+  await mapWorkForm(page,scoped);
   await fillOne(page,'I currently work here',record.dates.current,'checkbox');
-  let start=await fillMonthYear(page,'start',record.dates.start);
+  let start=await fillMonthYear(page,'start',record.dates.start,scoped);
   console.log('START DATE:',start.done?'verified':start.reason);
   if(!start.done && start.diagnostic)
     console.log('DATE WIDGET DIAGNOSTIC:',JSON.stringify(start.diagnostic));
@@ -175,7 +186,7 @@ async function fillOpenWork(page,deps,argv=[]){
     console.log('DATE PICKER VISIBLE OPTIONS:',JSON.stringify(start.options));
   let end={done:record.dates.current};
   if(!record.dates.current){
-    end=await fillMonthYear(page,'end',record.dates.end);
+    end=await fillMonthYear(page,'end',record.dates.end,scoped);
     console.log('END DATE:',end.done?'verified':end.reason);
     if(!end.done && end.diagnostic)
       console.log('END DATE WIDGET DIAGNOSTIC:',JSON.stringify(end.diagnostic));
