@@ -113,6 +113,11 @@ assert.ok(stateText.includes("trigger.click({timeout:5500})"),
  'Only Work Experience labelled Add may be clicked');
 const experience=fs.readFileSync(require.resolve('./workday-experience'),'utf8');
 const workfill=fs.readFileSync(require.resolve('./workday-workfill'),'utf8');
+assert.ok(workfill.includes("const desiredTitle=pandora?'Software Engineer':record.title"),
+ 'Pandora resume must use standardized Software Engineer title');
+assert.ok(workfill.includes('verifiedPandoraLegalName'),
+ 'Pandora verified legal company name must be preserved');
+
 assert.ok(moduleText.includes("locateAddAnother(page)"));
 assert.ok(moduleText.includes("const work=tagged.filter(x=>/^work experience$/i.test(x.section))"),
   'Select Add Another only from Work Experience even when other sections also have one');
