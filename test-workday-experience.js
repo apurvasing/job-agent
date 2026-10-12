@@ -25,8 +25,12 @@ assert.ok(dateSource.includes('Conflicting year after numeric fill; preserved'),
  'Existing nonempty conflicting values must never be overwritten');
 assert.equal(dateModule.matches('Month','October',{month:11,year:2021}),false);
 assert.equal(dateModule.matches('Year','2020',{month:11,year:2021}),false);
-assert.ok(workfillSource.includes('return chooseMonthYear(page,startOrEnd,date)'),
-  'Workday controlled date fields must use exact dropdown selection');
+assert.ok(workfillSource.includes("return chooseMonthYear(page,startOrEnd,date,repairPandora && startOrEnd==='start')"),
+  'Date correction must be scoped to an identified Pandora start date');
+assert.ok(dateSource.includes("await field.pressSequentially('2010'"),
+  'Rejected Workday year fill must allow one user-style keyboard correction');
+assert.ok(workfillSource.includes('START DATE RETAINED VALUE:'),
+  'Rejected correction must report observed and expected years');
 assert.ok(workfillSource.includes('DATE WIDGET DIAGNOSTIC:'),
   'Unrecognized date pickers must return specific diagnostics');
 assert.ok(!workfillSource.includes("await field.fill(label==='Month'?date.monthName"),
