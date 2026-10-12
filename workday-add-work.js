@@ -82,29 +82,36 @@ function strictTitleFor(record){
  return STRICT_TITLES.find(x=>norm(record.company)===x.cvCompany)?.title||null;
 }
 function identityMatch(card,record){
- const expected=strictTitleFor(record);
+ // Exact identities remain valid for all employers, including legacy test
+ // records. The strict-title rules govern the value written to Workday.
+ if(norm(card.company)===norm(record.company)&&norm(card.title)===norm(record.title))
+   return true;
  const rule=STRICT_TITLES.find(x=>norm(record.company)===x.cvCompany);
  if(rule && rule.workdayCompanies.includes(norm(card.company))){
    const allowed=rule.cvCompany==='amadeus'
     ?['product owner tech transaction','product manager tech transaction outpayce',
-      'product manager']
+      'product manager','product owner']
     :rule.cvCompany==='spicejet airlines spicetech'
       ?['sr product owner tech product manager','sr product manager tech product manager',
         'senior product manager']
       :['sr tech growth product manager','product manager'];
    return allowed.includes(norm(card.title));
  }
- return norm(card.company)===norm(record.company)&&norm(card.title)===norm(record.title)||
-   (norm(card.company)==='bare anatomy' &&
-    norm(record.company)==='bare anatomy onesto labs' &&
-    norm(card.title)===norm(record.title));
+ // Only known equivalent registered business names may differ.
+ return norm(card.company)==='ezkarma' &&
+        norm(record.company)==='ezkarma formerly zenten' &&
+        norm(card.title)===norm(record.title);
 }
 async function correctStrictTitles(page,records){
  const state=await inspectWorkCards(page);
  const targets=[];
  for(const card of state.cards){
    const matches=records.map((r,i)=>({r,i})).filter(x=>identityMatch(card,x.r));
-   if(matches.length!==1)fail('Cannot safely correct role title; ambiguous company/title identity.');
+   if(matches.length!==1)
+     fail('Cannot safely correct role title; ambiguous company/title identity. '+
+       JSON.stringify({visible:{company:card.company,title:card.title},
+         visibleCardIndex:card.index,matchingRecords:matches.map(x=>x.i),
+         cvCompanies:records.map(r=>r.company)}));
    const desired=strictTitleFor(matches[0].r);
    if(desired && norm(card.title)!==norm(desired))targets.push({index:card.index,desired,company:card.company});
  }
