@@ -141,12 +141,12 @@ async function fillOne(page,name,value,kind='text'){
     fail('Workday did not retain '+name+'.');
   console.log('WORK HISTORY FILLED:',name,'(verified; content withheld)');
 }
-async function fillMonthYear(page,startOrEnd,date,scoped=false){
+async function fillMonthYear(page,startOrEnd,date,scoped=false,repairPandora=false){
   // Date fields in this Workday tenant are controlled widgets. Direct
   // input.fill() can reset the month. Use only exact option selection.
   const mapped=await mapWorkForm(page,scoped);
   if(mapped.error)fail(mapped.error);
-  return chooseMonthYear(page,startOrEnd,date);
+  return chooseMonthYear(page,startOrEnd,date,repairPandora && startOrEnd==='start');
 }
 async function fillOpenWork(page,deps,argv=[]){
   const {checkStage}=deps;
@@ -210,7 +210,7 @@ async function fillOpenWork(page,deps,argv=[]){
   }
   await mapWorkForm(page,scoped);
   await fillOne(page,'I currently work here',record.dates.current,'checkbox');
-  let start=await fillMonthYear(page,'start',record.dates.start,scoped);
+  let start=await fillMonthYear(page,'start',record.dates.start,scoped,pandora && record.dates.start.year===2010 && record.dates.start.month===1);
   console.log('START DATE:',start.done?'verified':start.reason);
   if(!start.done && start.diagnostic)
     console.log('DATE WIDGET DIAGNOSTIC:',JSON.stringify(start.diagnostic));
