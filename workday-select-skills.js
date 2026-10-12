@@ -1,12 +1,47 @@
 'use strict';
 // Add only skills explicitly supported by audited CV and uniquely suggested by Workday.
 const norm=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+async function locateSkillsInput(page){
+ const result=await page.evaluate(()=>{
+  const visible=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+  const trim=v=>String(v||'').replace(/\\s+/g,' ').trim();
+  const matchesLabel=e=>{
+   const texts=[e.getAttribute('placeholder'),e.getAttribute('aria-label'),
+    ...[...(e.labels||[])].map(l=>l.innerText)];
+   for(let p=e.parentElement,n=0;p&&n<4;p=p.parentElement,n++){
+    const labs=[...p.querySelectorAll('label')].filter(visible);
+    if(labs.length===1 && p.querySelectorAll('input,textarea').length===1)
+      texts.push(labs[0].innerText);
+  }
+   return texts.some(t=>/^type to add skills\\s*\\*?$/i.test(trim(t)));
+  };
+  document.querySelectorAll('[data-jobagent-skills-input]').forEach(e=>e.removeAttribute('data-jobagent-skills-input'));
+  const items=[...document.querySelectorAll('input:not([type="hidden"]),textarea')].filter(visible);
+  const hits=items.filter(matchesLabel);
+  if(hits.length===1)hits[0].setAttribute('data-jobagent-skills-input','1');
+  return {count:hits.length,visibleInputs:items.map(e=>({
+   type:e.type||e.tagName.toLowerCase(),placeholder:trim(e.placeholder).slice(0,75),
+   ariaLabel:trim(e.getAttribute('aria-label')).slice(0,75),
+   labels:[...(e.labels||[])].map(l=>trim(l.innerText).slice(0,75))
+  })).slice(-12)};
+ });
+ return result;
+}
 async function selectSkills(page,candidates){
  const results={added:[],alreadyPresent:[],unresolved:[]};
+ const mapped=await locateSkillsInput(page);
+ if(mapped.count!==1){
+   results.unresolved.push({reason:'Skills input identification failed',diagnostic:mapped});
+   console.log('SKILLS SELECTION RESULTS:',JSON.stringify(results));
+   return results;
+ }
  for(const skill of candidates){
   try{
-   const input=page.locator('input[placeholder="Type to Add Skills"],input[aria-label="Type to Add Skills"]');
-   if(await input.count()!==1 || !await input.isVisible())throw Error('Skills input not unique or visible');
+   const input=page.locator('[data-jobagent-skills-input="1"]');
+   if(await input.count()!==1 || !await input.isVisible()){
+    const remapped=await locateSkillsInput(page);
+    if(remapped.count!==1)throw Error('Skills input changed: '+JSON.stringify(remapped));
+   }
    const present=await page.evaluate(name=>{
     const n=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
     const input=[...document.querySelectorAll('input')].find(e=>/type to add skills/i.test(e.getAttribute('placeholder')||'')||[...(e.labels||[])].some(l=>/type to add skills/i.test(l.innerText)));
