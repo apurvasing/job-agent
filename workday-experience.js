@@ -5,6 +5,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const basename=p=>path.basename(p);
 const {fillOpenWork}=require('./workday-workfill');
+const {addNextWork,addAllRemainingWork}=require('./workday-add-work');
 const normalize=s=>String(s||'').toLowerCase().replace(/\s+/g,' ').replace(/[?:*]+$/g,'').trim();
 function stop(m){throw Error(m);}
 const SECTION_TITLES={
@@ -169,16 +170,29 @@ async function uploadAuditedCV(page,manifest){
   return {status:'attachment-visible'};
 }
 async function experience(page,deps,argv=[]){
-  const allowed=new Set(['--open-work','--upload-cv','--fill-work']);
+  const allowed=new Set(['--open-work','--upload-cv','--fill-work','--add-next-work','--add-all-work']);
   if(argv.some(a=>!allowed.has(a)&&!/^--work-index=\d+$/.test(a)))
-    stop('Usage: --experience [--open-work] [--upload-cv] [--fill-work] [--work-index=N]');
+    stop('Usage: --experience [--open-work] [--upload-cv] [--fill-work] [--work-index=N] [--add-next-work] [--add-all-work]');
   if(argv.some(a=>/^--work-index=/.test(a))&&!argv.includes('--fill-work'))
     stop('--work-index is permitted only with --fill-work.');
-  if(argv.includes('--fill-work')&&(argv.includes('--open-work')||argv.includes('--upload-cv')))
-    stop('Do not combine --fill-work with --open-work or --upload-cv.');
+  const actions=['--open-work','--upload-cv','--fill-work','--add-next-work','--add-all-work']
+    .filter(x=>argv.includes(x));
+  if(actions.length>1)
+    stop('Choose only ONE My Experience action per command.');
+  if(argv.some(a=>/^--work-index=/.test(a))&&!argv.includes('--fill-work'))
+    stop('--work-index is permitted only with --fill-work.');
   const {manifest}=await checkStage(page,deps);
   console.log('MY EXPERIENCE: JR4941 | audited CV confirmed');
   let result=await mapExperience(page);
+  if(argv.includes('--add-next-work')||argv.includes('--add-all-work')){
+    const actionDeps={...deps,checkStage};
+    const result=argv.includes('--add-all-work')
+      ? await addAllRemainingWork(page,actionDeps)
+      : await addNextWork(page,actionDeps);
+    console.log('WORK HISTORY PROGRESS:',JSON.stringify(result));
+    console.log('STOPPED BEFORE SAVE AND CONTINUE OR FINAL SUBMISSION.');
+    return result;
+  }
   if(argv.includes('--fill-work')){
     const filled=await fillOpenWork(page,{...deps,checkStage},
       argv.filter(a=>/^--work-index=/.test(a)));
