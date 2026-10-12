@@ -76,7 +76,13 @@ function cardRecordIndex(card,records){
  if(!card.title||!card.company)
    fail('An existing Work Experience entry has only one identity field; review rather than overwrite.');
  const hits=records.map((r,i)=>({r,i})).filter(x=>
-   norm(x.r.company)===norm(card.company)&&norm(x.r.title)===norm(card.title));
+   norm(x.r.company)===norm(card.company)&&
+   (norm(x.r.title)===norm(card.title)||
+    // Previously filled Amadeus Workday entry used this historical title.
+    // Treat it as the SAME record, not a new job; never change the form title.
+    (norm(card.company)==='amadeus' &&
+     norm(card.title)==='product owner tech transaction' &&
+     norm(x.r.title)==='product manager tech transaction outpayce')));
  if(hits.length!==1){
    // Never infer identity by list position. Report the actual visible identity,
    // plus close company/title candidates, so Workday normalization can be fixed.
