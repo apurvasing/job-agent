@@ -106,9 +106,10 @@ async function choose(page,label,pos,date){
  }
  const numeric=await fillNumericSpinbutton(page,label,pos,date);
  if(numeric.done)return numeric;
- // Do not pursue the calendar if a numeric value was typed but rejected:
- // the field state may have changed and must be reviewed first.
- if(numeric.retained)
+ // Spinbuttons on this Workday screen use a numeric control; if it
+ // rejects an exact CV-backed month/year, stop rather than repeatedly
+ // clicking the spinbutton or choosing a calendar day in the wrong year.
+ if(numeric.attrs && (numeric.attrs.role==='spinbutton'||numeric.attrs.type==='number'))
    return {done:false,reason:numeric.reason,
      diagnostic:await diagnose(page,label,pos)};
  try{await field.click({timeout:4500});}catch{
@@ -151,4 +152,4 @@ async function chooseMonthYear(page,stage,date){
    return {done:false,reason:'Date selection did not persist'};
  return {done:true,monthMethod:m.method,yearMethod:y.method};
 }
-module.exports={chooseMonthYear,matches,diagnose};
+module.exports={chooseMonthYear,matches,diagnose,fillNumericSpinbutton};
