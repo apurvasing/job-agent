@@ -110,15 +110,13 @@ async function correctStrictTitles(page,records){
    const card=fresh.cards.find(x=>x.index===target.index);
    if(!card||card.company!==target.company)
      fail('Strict-title target changed before correction; no field edited.');
-   const loc=page.locator('[data-jobagent-work-card="'+target.index+'"] input')
-     .filter({visible:true});
    // Identify the Job Title input through its native label, not input position.
    const tagged=await page.evaluate(index=>{
      const root=document.querySelector('[data-jobagent-work-card="'+index+'"]');
      if(!root)return 0;
      const fields=[...root.querySelectorAll('input')].filter(e=>
        !!e.getClientRects().length && [...(e.labels||[])]
-         .some(l=>/^job title\\s*\\*?$/i.test(l.innerText.trim())));
+         .some(l=>/^job title\s*\*?$/i.test(l.innerText.trim())));
      if(fields.length===1)fields[0].setAttribute('data-jobagent-strict-title','1');
      return fields.length;
    },target.index);
