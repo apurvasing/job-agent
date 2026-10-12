@@ -78,6 +78,7 @@ const STRICT_TITLES=[
  {cvCompany:'amadeus',workdayCompanies:['amadeus'],title:'Product Manager'},
  {cvCompany:'spicejet airlines spicetech',workdayCompanies:['spicejet','spicejet airlines spicetech'],title:'Senior Product Manager'},
  {cvCompany:'bare anatomy onesto labs',workdayCompanies:['bare anatomy','bare anatomy onesto labs'],title:'Product Manager'},
+ {cvCompany:'ezkarma formerly zenten',workdayCompanies:['ezkarma'],title:'Product Manager'},
  {cvCompany:'pandora it solutions',workdayCompanies:['pandora it solutions','pandora it solutions pvt ltd'],title:'Software Engineer'}
 ];
 function strictTitleFor(record){
@@ -100,6 +101,8 @@ function identityMatch(card,record){
         'senior product manager']
       :rule.cvCompany==='bare anatomy onesto labs'
         ?['sr tech growth product manager','sr tech growth product manager start up fmcg','product manager']
+      :rule.cvCompany==='ezkarma formerly zenten'
+        ?['tech growth product manager start up data research and gaming','product manager']
         :['jr developer software engineer start up saas','jr developer software engineer','software engineer'];
    return allowed.includes(norm(card.title));
  }
