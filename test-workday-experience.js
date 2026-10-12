@@ -10,6 +10,11 @@ assert.ok(dateModule.matches('Month','November',{month:11,year:2021}));
 assert.ok(dateModule.matches('Month','Nov',{month:11,year:2021}));
 assert.ok(dateModule.matches('Month','11',{month:11,year:2021}));
 assert.ok(dateModule.matches('Year','2021',{month:11,year:2021}));
+const dateSource=fs.readFileSync(require.resolve('./workday-date-controls'),'utf8');
+assert.ok(dateSource.includes("label==='Year'"),'Only year receives keyboard retry');
+assert.ok(dateSource.includes('pressSequentially(numeric'), 'Older Workday years use one keyboard-entry fallback');
+assert.ok(dateSource.includes('Conflicting year after numeric fill; preserved'),
+ 'Existing nonempty conflicting values must never be overwritten');
 assert.equal(dateModule.matches('Month','October',{month:11,year:2021}),false);
 assert.equal(dateModule.matches('Year','2020',{month:11,year:2021}),false);
 assert.ok(workfillSource.includes('return chooseMonthYear(page,startOrEnd,date)'),
