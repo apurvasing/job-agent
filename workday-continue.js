@@ -307,6 +307,23 @@ async function advanceMyInformation(page,deps,argv=[]){
   if(!sourceField.ready||normalize(sourceField.selection)!=='linkedin'||
      !typeField.ready||!validType)
     fail('Required Workday dropdown selections were not retained. No navigation.');
+  // Strict navigation policy: any visible, editable, unanswered form field
+  // blocks Save and Continue, even if Workday marks it optional.
+  // The phone-code search input is an exception only because the dropdown
+  // selection has already been verified separately above.
+  const remaining=(after.fields||[]).filter(f=>
+    !f.filled && !/^country phone code\\s*\\*?$/i.test(f.label||'') &&
+    !/^(?:\(unlabelled\)|search)$/i.test(f.label||'') &&
+    !/^(?:file|hidden|button|submit)$/i.test(f.type||''));
+  const validation=await page.evaluate(()=>{
+    const visible=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+    return [...document.querySelectorAll('[aria-invalid="true"],[role="alert"],[data-automation-id*="error"]')]
+      .filter(visible).map(e=>(e.innerText||e.getAttribute('aria-label')||'').trim())
+      .filter(Boolean).slice(0,12);
+  });
+  if(remaining.length||validation.length)
+    fail('Save and Continue BLOCKED: unanswered or invalid fields require review. '+
+      JSON.stringify({remaining:remaining.map(f=>f.label),validation}));
   const button=page.getByRole('button',{name:/^save and continue$/i});
   if(await button.count()!==1||!await button.isVisible()||!await button.isEnabled())
     fail('Save and Continue button changed; no navigation.');
