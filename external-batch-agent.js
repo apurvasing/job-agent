@@ -4,7 +4,7 @@ const fs=require('fs'),path=require('path'),crypto=require('crypto'),OpenAI=requ
 const {chromium}=require('playwright');
 const {loadJobContext}=require('./job-context');
 const ID='c3c800187e0b8f0101e0',PREFIX='https://careers.kula.ai/wadhwani-ai/34399-';
-const MODEL=process.env.FORM_AGENT_MODEL||'gpt-6-luna';
+const MODEL=process.env.FORM_AGENT_MODEL||'gpt-4.1-mini';
 const read=n=>JSON.parse(fs.readFileSync(path.join(__dirname,n),'utf8'));
 const schema='input,textarea,select';
 const formScan=()=>[...document.querySelectorAll('input,textarea,select')].filter(e=>e.getClientRects().length).map((e,i)=>{
@@ -423,6 +423,20 @@ async function selectKulaMonth(page,loc,value,checkBudget=()=>true){
 }
 
 async function main(){
+ // API connectivity smoke test: no browser actions and no application data sent.
+ if(process.argv.includes('--ai-health')){
+   if(!process.env.OPENAI_API_KEY)throw Error('OPENAI_API_KEY missing; load your local .env before running');
+   const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:35000,maxRetries:0});
+   const response=await client.chat.completions.create({
+     model:MODEL,max_completion_tokens:32,
+     messages:[{role:'user',content:'Reply exactly: OK'}]
+   });
+   const reply=String(response.choices?.[0]?.message?.content||'').trim();
+   if(reply!=='OK')throw Error('AI health check returned unexpected response: '+reply.slice(0,80));
+   console.log(JSON.stringify({mode:'AI_HEALTH',status:'PASS',model:response.model||MODEL,
+     modelCalls:1,modelTokens:response.usage?.total_tokens??null},null,2));
+   return;
+ }
  if(read('cv_audit.json').status!=='PASS')throw Error('CV audit must pass');
  const job=loadJobContext(ID);
  if(job.submitted!==false||job.company!=='Wadhwani AI Global'||job.title!=='AI Transformation Lead - Health')throw Error('Job identity mismatch');
@@ -640,6 +654,7 @@ async function main(){
   // Read-only, zero-API final Kula audit. Does not focus, type, click, blur,
   // change any control, or trigger form validation/submission. Visible-only.
   if(process.argv.includes('--audit-kula')){
+    console.error('[KULA] READ_ONLY_AUDIT: AI intentionally not invoked; use --complete-kula for AI planning or --ai-health to test the API');
     const before=await page.evaluate(formScan);
     const detail=await page.evaluate(()=>{
       const inputs=[...document.querySelectorAll('input,textarea,select')]
@@ -1015,6 +1030,7 @@ async function main(){
       }
     }
     const snapshot=await page.evaluate(formScan);
+    if(!process.env.OPENAI_API_KEY)throw Error('OPENAI_API_KEY missing: --complete-kula requires AI planning; load local .env first');
     // Map each CV row independently so later records cannot be silently dropped.
     const client=new OpenAI({apiKey:process.env.OPENAI_API_KEY,timeout:KULA_LIMITS.apiTimeoutMs,maxRetries:0});
     const answers=fs.existsSync(path.join(__dirname,'kula-answers.json'))?read('kula-answers.json'):{};
@@ -1205,7 +1221,11 @@ async function main(){
       filledThisRun:audit.filled.length,filledTotal:audit.fieldStatus.filled,controls:audit.fieldStatus.total,
       missingBySection:Object.fromEntries([...new Set(audit.fieldStatus.missing.map(f=>f.section||'General'))].map(k=>[k,audit.fieldStatus.missing.filter(f=>(f.section||'General')===k).map(f=>f.placeholder||f.label)])),
       errors:audit.errors.length,existingCompanyReviews:audit.reviewExisting.length,
-      elapsedSeconds:Math.round((Date.now()-startedAt)/1000),modelUsage:usage,cacheReused:cachedAnswers,currentEmploymentReview:audit.currentEmploymentReview,limits:KULA_LIMITS};
+      elapsedSeconds:Math.round((Date.now()-startedAt)/1000),modelUsage:usage,
+      aiPlanning:{mode:usage.calls>0?'LIVE_MODEL_CALLS':cachedAnswers>0?'CACHE_ONLY':'NO_MODEL_CALLS',
+        model:MODEL,modelCalls:usage.calls,modelTokens:usage.totalTokens,
+        cacheReused:cachedAnswers,note:usage.calls===0?'No live model call was made during this run':'Usage measures requests attempted in this run'},
+      cacheReused:cachedAnswers,currentEmploymentReview:audit.currentEmploymentReview,limits:KULA_LIMITS};
     const auditPath=path.join(__dirname,'kula-audit-latest.json');
     fs.writeFileSync(auditPath,JSON.stringify(audit,null,2));
     progress('DONE','audit saved; no submission attempted');
