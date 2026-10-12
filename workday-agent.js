@@ -151,6 +151,21 @@ async function confirmedWorkdayRecord(page,ctx){
     /(?:large language models|llms?|artificial intelligence|generative ai)/i.test(backend.description);
   return {confirmed,backend,observed};
 }
+function saveVerifiedRoleEvidence(backend){
+  if(backend?.jobReqId!==CONFIG.req||!backend.title||
+     !backend.description||backend.description.length<450)
+    stop('Cannot save unverified Workday role evidence.');
+  const evidence={version:1,req:CONFIG.req,apiTitle:backend.title,
+    apiDescriptionHash:hash(backend.description),
+    verifiedAt:new Date().toISOString(),
+    verifiedBy:'same-origin Workday CXS requisition + live application title',
+    submitted:false};
+  const filename=path.join(__dirname,'application_sessions',
+    'workday-JR4941-role-evidence.json');
+  fs.mkdirSync(path.dirname(filename),{recursive:true,mode:0o700});
+  fs.writeFileSync(filename+'.tmp',JSON.stringify(evidence,null,2)+'\n',{mode:0o600});
+  fs.renameSync(filename+'.tmp',filename);
+}
 async function workdayDescriptionAsText(page,html){
   // Browser HTML parsing is read-only and makes no external requests.
   return page.evaluate(value=>{
@@ -178,18 +193,7 @@ async function verifyWorkdayRole(page,ctx){
   };
   console.log('WORKDAY ROLE VERIFICATION:',JSON.stringify(result,null,2));
   if(r.confirmed) {
-    const evidence={
-      version:1,req:CONFIG.req,
-      apiTitle:r.backend.title,
-      apiDescriptionHash:hash(r.backend.description),
-      verifiedAt:new Date().toISOString(),
-      verifiedBy:'same-origin Workday CXS requisition + live application title',
-      submitted:false
-    };
-    const filename=path.join(__dirname,'application_sessions','workday-JR4941-role-evidence.json');
-    fs.mkdirSync(path.dirname(filename),{recursive:true,mode:0o700});
-    fs.writeFileSync(filename+'.tmp',JSON.stringify(evidence,null,2)+'\n',{mode:0o600});
-    fs.renameSync(filename+'.tmp',filename);
+    saveVerifiedRoleEvidence(r.backend);
     console.log('BACKEND JOB ID VERIFIED. Next: node workday-agent.js --prepare');
   } else {
     console.log('NOT VERIFIED. Do not run --prepare or --fill; share this output for review.');
@@ -202,6 +206,7 @@ async function capturePosting(page,ctx){
   const url=listingUrl(page.url());
   const result=await confirmedWorkdayRecord(page,ctx);
   if(result.confirmed){
+    saveVerifiedRoleEvidence(result.backend);
     const description=await workdayDescriptionAsText(page,result.backend.description);
     if(description.length>=450 && /minimum qualifications/i.test(description) &&
        /responsibilities/i.test(description))
