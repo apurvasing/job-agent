@@ -25,6 +25,11 @@ const card=(i,{blank=false,partial=false}={})=>{
 };
 const one=card(0);
 assert.equal(cardRecordIndex(one,records),0);
+assert.equal(cardRecordIndex({index:5,company:'Pandora IT Solutions Pvt Ltd',
+ title:'Jr. Developer Software Engineer - (Start-UP) | SaaS'},[
+ ...records,{company:'Pandora IT Solutions',title:'Jr. Developer Software Engineer'}
+]),3,'Existing Pandora legal-name and title alias must not be duplicated');
+
 assert.equal(cardRecordIndex({index:3,company:'Bare Anatomy',title:'Product Manager'},[
  records[0],records[1],records[2],
  {company:'Bare Anatomy (Onesto Labs)',title:'Sr. Tech & Growth Product Manager'}
