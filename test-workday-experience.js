@@ -4,6 +4,20 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {experience,checkStage,SECTION_TITLES}=require('./workday-experience');
 const source=fs.readFileSync(require.resolve('./workday-experience'),'utf8');
+const dateModule=require('./workday-date-controls');
+const workfillSource=fs.readFileSync(require.resolve('./workday-workfill'),'utf8');
+assert.ok(dateModule.matches('Month','November',{month:11,year:2021}));
+assert.ok(dateModule.matches('Month','Nov',{month:11,year:2021}));
+assert.ok(dateModule.matches('Month','11',{month:11,year:2021}));
+assert.ok(dateModule.matches('Year','2021',{month:11,year:2021}));
+assert.equal(dateModule.matches('Month','October',{month:11,year:2021}),false);
+assert.equal(dateModule.matches('Year','2020',{month:11,year:2021}),false);
+assert.ok(workfillSource.includes('return chooseMonthYear(page,startOrEnd,date)'),
+  'Workday controlled date fields must use exact dropdown selection');
+assert.ok(workfillSource.includes('DATE WIDGET DIAGNOSTIC:'),
+  'Unrecognized date pickers must return specific diagnostics');
+assert.ok(!workfillSource.includes("await field.fill(label==='Month'?date.monthName"),
+  'Do not use broken direct date input typing path');
 assert.equal(SECTION_TITLES.work,'Work Experience');
 assert.equal(SECTION_TITLES.education,'Education');
 assert.ok(source.includes("candidates.length!==1"),'Ambiguous Add buttons must stop');
