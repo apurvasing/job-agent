@@ -457,8 +457,8 @@ async function fill(page){
 }
 if(require.main===module) (async()=>{
   const mode=process.argv[2]||'--inspect';
-  if(!['--inspect','--verify-job','--prepare','--fill'].includes(mode))
-    stop('Usage: node workday-agent.js --inspect | --verify-job | --prepare | --fill');
+  if(!['--inspect','--verify-job','--prepare','--repair-cv','--fill'].includes(mode))
+    stop('Usage: node workday-agent.js --inspect | --verify-job | --prepare | --repair-cv | --fill');
   await connect(async(page,ctx)=>{
     console.log('\n=== WORKDAY '+CONFIG.req+': '+mode+' ===');
     console.log('PAGE:',new URL(page.url()).origin+new URL(page.url()).pathname);
@@ -473,6 +473,7 @@ if(require.main===module) (async()=>{
       console.log('NO AI CALLS, FORM CHANGES OR SUBMISSION.');
     }else if(mode==='--verify-job')await verifyWorkdayRole(page,ctx);
     else if(mode==='--prepare')await prepare(page,ctx);
+    else if(mode==='--repair-cv')await repairFailedAudit(page,ctx);
     else await fill(page);
   },mode!=='--inspect');
 })().catch(e=>{console.error('\nSTOPPED:',e.message);process.exitCode=1;});
