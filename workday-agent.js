@@ -93,6 +93,42 @@ async function inspect(page){
       view:headings.find(h=>/my information|my experience|application questions|voluntary disclosures|review|resume/i.test(h))||''};
   });
 }
+async function verifyWorkdayRole(page,ctx){
+  if(!validUrl(page.url(),true))stop('Cannot verify: application URL does not match '+CONFIG.req);
+  const application=await inspect(page);
+  const listing=listingUrl(page.url());
+  const temp=await ctx.newPage();
+  try{
+    await temp.goto(listing,{waitUntil:'domcontentloaded',timeout:40000});
+    await temp.waitForTimeout(1800);
+    const listingState=await temp.evaluate(()=>{
+      const vis=e=>!!e.getClientRects().length;
+      const headings=[...document.querySelectorAll('h1,h2,[data-automation-id="jobPostingHeader"]')]
+        .filter(vis).map(e=>e.innerText.trim()).filter(Boolean);
+      const main=headings.find(x=>/^product manager\s*[-–]/i.test(x))||'';
+      const body=document.body.innerText||'';
+      const id=body.match(/\bJR4941\b/)?.[0]||'';
+      const blocked=/job is no longer available|posting has expired|no longer accepting applications|position has been filled|job is closed/i.test(body);
+      return {postingTitle:main,displayedRequisition:id,closed:blocked,
+        headings:headings.slice(0,8)};
+    });
+    const matching=!!listingState.postingTitle&&!!application.activeRole&&
+      norm(listingState.postingTitle)===norm(application.activeRole);
+    const status=matching&&listingState.displayedRequisition===CONFIG.req&&!listingState.closed
+      ?'SAME_TITLE_AND_REQUISITION_VERIFIED'
+      :'TITLE_OR_REQUISITION_UNVERIFIED';
+    console.log('WORKDAY ROLE VERIFICATION:',JSON.stringify({
+      requisitionFromUrl:CONFIG.req,applicationTitle:application.activeRole,
+      listingUrl:listing,listingTitle:listingState.postingTitle,
+      requisitionShownOnListing:listingState.displayedRequisition,
+      listingClosed:listingState.closed,status,
+      configuredTarget:CONFIG.title
+    },null,2));
+    console.log('READ-ONLY: NO FORM CHANGES, CV REGENERATION OR SUBMISSION.');
+    return status;
+  }finally{await temp.close().catch(()=>{});}
+}
+
 async function capturePosting(page,ctx){
   const url=listingUrl(page.url());
   const t=await ctx.newPage();
@@ -266,8 +302,8 @@ async function fill(page){
 }
 if(require.main===module) (async()=>{
   const mode=process.argv[2]||'--inspect';
-  if(!['--inspect','--prepare','--fill'].includes(mode))
-    stop('Usage: node workday-agent.js --inspect | --prepare | --fill');
+  if(!['--inspect','--verify-job','--prepare','--fill'].includes(mode))
+    stop('Usage: node workday-agent.js --inspect | --verify-job | --prepare | --fill');
   await connect(async(page,ctx)=>{
     console.log('\n=== WORKDAY '+CONFIG.req+': '+mode+' ===');
     console.log('PAGE:',new URL(page.url()).origin+new URL(page.url()).pathname);
@@ -280,7 +316,8 @@ if(require.main===module) (async()=>{
       console.log('READ-ONLY WORKDAY FIELD DIAGNOSTIC (no values):');
       console.log(JSON.stringify(state,null,2));
       console.log('NO AI CALLS, FORM CHANGES OR SUBMISSION.');
-    }else if(mode==='--prepare')await prepare(page,ctx);
+    }else if(mode==='--verify-job')await verifyWorkdayRole(page,ctx);
+    else if(mode==='--prepare')await prepare(page,ctx);
     else await fill(page);
   },mode!=='--inspect');
 })().catch(e=>{console.error('\nSTOPPED:',e.message);process.exitCode=1;});
