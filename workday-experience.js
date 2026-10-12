@@ -240,10 +240,12 @@ async function experience(page,deps,argv=[]){
     catch(e){unresolved.push({section:'Resume/CV',reason:String(e.message||e)});resume={status:'needs-review'};}
     await checkStage(page,deps);
     const edu=await mapExperience(page);
+    let educationStatus='needs-review';
     if(edu.fields.some(f=>/^(school|university|institution|degree|field of study|grade|gpa)$/i.test(f.label))){
       console.log('EDUCATION FORM ALREADY OPEN; no second Add clicked.');
+      educationStatus='open-unverified';
     }else{
-      try{await openEducation(page);}
+      try{await openEducation(page);educationStatus='open-unverified';}
       catch(e){unresolved.push({section:'Education',reason:String(e.message||e)});}
     }
     const skills=await inspectSkills(page);
@@ -255,9 +257,9 @@ async function experience(page,deps,argv=[]){
         unresolved.push({section:'Skills',reason:'No uniquely mapped skills input or Add control on current page'});
       else unresolved.push({section:'Skills',reason:'Skills UI identified; automated option selection not yet verified for this Workday tenant',candidateCount:suggested.length});
     }catch(e){unresolved.push({section:'Skills',reason:String(e.message||e)});}
-    console.log('WORKDAY SETUP:',JSON.stringify({work,resume,education:'OPEN_FOR_CV_VERIFIED_ENTRY',unresolved,submitted:false}));
+    console.log('WORKDAY SETUP:',JSON.stringify({work,resume,education:educationStatus,unresolved,navigationAllowed:false,submitted:false}));
     console.log('STOPPED BEFORE SAVE AND CONTINUE OR FINAL SUBMISSION.');
-    return {work,resume,education:'open',unresolved,submitted:false};
+    return {work,resume,education:educationStatus,unresolved,navigationAllowed:false,submitted:false};
   }
   if(argv.includes('--add-next-work')||argv.includes('--add-all-work')){
     const actionDeps={...deps,checkStage};
