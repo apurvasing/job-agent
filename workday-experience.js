@@ -4,6 +4,7 @@
 // All display output avoids candidate input values.
 const fs=require('node:fs'),path=require('node:path');
 const basename=p=>path.basename(p);
+const {fillOpenWork}=require('./workday-workfill');
 const normalize=s=>String(s||'').toLowerCase().replace(/\s+/g,' ').replace(/[?:*]+$/g,'').trim();
 function stop(m){throw Error(m);}
 const SECTION_TITLES={
@@ -168,12 +169,24 @@ async function uploadAuditedCV(page,manifest){
   return {status:'attachment-visible'};
 }
 async function experience(page,deps,argv=[]){
-  const allowed=new Set(['--open-work','--upload-cv']);
-  if(argv.some(a=>!allowed.has(a)))stop('Usage: --experience [--open-work] [--upload-cv]');
+  const allowed=new Set(['--open-work','--upload-cv','--fill-work']);
+  if(argv.some(a=>!allowed.has(a)&&!/^--work-index=\d+$/.test(a)))
+    stop('Usage: --experience [--open-work] [--upload-cv] [--fill-work] [--work-index=N]');
+  if(argv.some(a=>/^--work-index=/.test(a))&&!argv.includes('--fill-work'))
+    stop('--work-index is permitted only with --fill-work.');
+  if(argv.includes('--fill-work')&&(argv.includes('--open-work')||argv.includes('--upload-cv')))
+    stop('Do not combine --fill-work with --open-work or --upload-cv.');
   const {manifest}=await checkStage(page,deps);
   console.log('MY EXPERIENCE: JR4941 | audited CV confirmed');
   let result=await mapExperience(page);
   console.log('SECTION MAP:',JSON.stringify(result,null,2));
+  if(argv.includes('--fill-work')){
+    await fillOpenWork(page,{...deps,checkStage},argv.filter(a=>/^--work-index=/.test(a)));
+    result=await mapExperience(page);
+    console.log('AFTER WORK FILL:',JSON.stringify(result,null,2));
+    console.log('STOPPED BEFORE SAVE AND CONTINUE OR FINAL SUBMISSION.');
+    return result;
+  }
   if(argv.includes('--upload-cv')){
     await uploadAuditedCV(page,manifest);
     result=await mapExperience(page);
