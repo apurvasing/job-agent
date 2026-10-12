@@ -72,7 +72,48 @@ async function selectSkills(page,candidates){
      if(target===1||target>1)break;
      await page.waitForTimeout(350);
    }
-   if(target!==1){await input.fill('').catch(()=>{});results.unresolved.push({skill,reason:'No unique exact Workday suggestion after waiting',diagnostic});continue;}
+   if(target!==1){
+     // Workday sometimes allows a typed custom skill with Enter even when its
+     // autocomplete has no matching catalog item. Probe this behavior ONCE;
+     // never assume Enter means the skill was selected.
+     const noItems=(diagnostic?.visibleSuggestions||[]).some(x=>/^No Items\\.?$/i.test(x));
+     if(noItems && !results.customEntryProbed){
+       results.customEntryProbed=true;
+       const before=await page.evaluate(name=>{
+         const n=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+         const e=document.querySelector('[data-jobagent-skills-input="1"]');
+         if(!e)return 0;
+         let p=e;for(let i=0;i<5&&p;i++,p=p.parentElement){
+           const chips=[...p.querySelectorAll('button,[role="listitem"],[data-automation-id*="selected"],[data-automation-id*="pill"],[data-automation-id*="tag"]')];
+           const count=chips.filter(c=>n(c.innerText||c.getAttribute('aria-label'))===n(name)).length;
+           if(count)return count;
+         }
+         return 0;
+       },skill);
+       await input.press('Enter',{timeout:3000}).catch(()=>{});
+       await page.waitForTimeout(400);
+       const after=await page.evaluate(name=>{
+         const n=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+         const e=document.querySelector('[data-jobagent-skills-input="1"]');
+         if(!e)return {count:0,value:null};
+         let count=0;let p=e;
+         for(let i=0;i<5&&p;i++,p=p.parentElement){
+           const chips=[...p.querySelectorAll('button,[role="listitem"],[data-automation-id*="selected"],[data-automation-id*="pill"],[data-automation-id*="tag"]')];
+           count=Math.max(count,chips.filter(c=>n(c.innerText||c.getAttribute('aria-label'))===n(name)).length);
+         }
+         return {count,value:e.value};
+       },skill);
+       if(after.count>before && !after.value?.trim()){
+         results.added.push(skill);
+         console.log('SKILL VERIFIED (Enter):',skill);
+         continue;
+       }
+       results.unresolved.push({skill,reason:'Workday shows No Items; Enter did not create a verifiable skill chip',diagnostic,after});
+       console.log('SKILLS: No Items/custom Enter was not verified; skipping further custom-entry probes.');
+     }else results.unresolved.push({skill,reason:noItems?'Workday catalog returned No Items':'No unique exact Workday suggestion',diagnostic});
+     await input.fill('').catch(()=>{});
+     continue;
+   }
    const option=page.locator('[data-jobagent-skill-match="1"]');
    await option.click({timeout:4000});
    await page.waitForTimeout(250);
