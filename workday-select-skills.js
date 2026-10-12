@@ -54,16 +54,25 @@ async function selectSkills(page,candidates){
    },skill);
    if(present){results.alreadyPresent.push(skill);continue;}
    await input.fill(skill,{timeout:4000});
-   await page.waitForTimeout(350);
-   const target=await page.evaluate(name=>{
-    const n=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-    const visible=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
-    const items=[...document.querySelectorAll('[role="option"],[data-automation-id*="promptOption"],[data-automation-id*="suggestion"],[role="listbox"] li')].filter(visible);
-    const exact=items.filter(e=>n(e.innerText)===n(name));
-    if(exact.length===1)exact[0].setAttribute('data-jobagent-skill-match','1');
-    return exact.length;
-   },skill);
-   if(target!==1){await input.fill('').catch(()=>{});results.unresolved.push({skill,reason:'No unique exact Workday suggestion'});continue;}
+   // Workday suggestions arrive asynchronously. Poll the live popup instead
+   // of racing it with a fixed 350 ms sleep.
+   let target=0,diagnostic=null;
+   for(let attempt=0;attempt<16;attempt++){
+     diagnostic=await page.evaluate(name=>{
+       const n=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+       const visible=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+       document.querySelectorAll('[data-jobagent-skill-match]').forEach(e=>e.removeAttribute('data-jobagent-skill-match'));
+       const selectors='[role="option"],[data-automation-id*="promptOption"],[data-automation-id*="suggestion"],[role="listbox"] li,[data-automation-id*="searchResult"],[data-automation-id*="menuItem"]';
+       const items=[...document.querySelectorAll(selectors)].filter(visible);
+       const exact=items.filter(e=>n(e.innerText||e.getAttribute('aria-label'))===n(name));
+       if(exact.length===1)exact[0].setAttribute('data-jobagent-skill-match','1');
+       return {count:exact.length,visibleSuggestions:items.map(e=>(e.innerText||e.getAttribute('aria-label')||'').trim().slice(0,80)).filter(Boolean).slice(0,10)};
+     },skill);
+     target=diagnostic.count;
+     if(target===1||target>1)break;
+     await page.waitForTimeout(350);
+   }
+   if(target!==1){await input.fill('').catch(()=>{});results.unresolved.push({skill,reason:'No unique exact Workday suggestion after waiting',diagnostic});continue;}
    const option=page.locator('[data-jobagent-skill-match="1"]');
    await option.click({timeout:4000});
    await page.waitForTimeout(250);
