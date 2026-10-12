@@ -18,6 +18,13 @@ assert.ok(!validUrl('https://google.wd501.myworkdayjobs.com/en-US/OtherBoard/job
 assert.throws(()=>listingUrl('https://google.wd501.myworkdayjobs.com/en-US/GOCJobs/job/a_JR4942'));
 const source=fs.readFileSync(require.resolve('./workday-agent'),'utf8');
 assert.ok(source.includes("audit.status!=='PASS'"));
+assert.ok(source.includes("backend.jobReqId===CONFIG.req"),'Requisition must come from backend');
+assert.ok(source.includes("norm(backend.title)===norm(observed.activeRole)"),'Backend title must match live form');
+assert.ok(source.includes("redirected.origin!==u.origin"),'Backend redirect origin locked');
+assert.ok(source.includes("saveVerifiedRoleEvidence(result.backend)"),'CV preparation must persist verified identity');
+assert.ok(source.includes("evidence.apiDescriptionHash!==m.apiDescriptionHash"),'Prepared CV must match backend description');
+assert.ok(source.includes("norm(snap.activeRole)!==norm(cvManifest.roleTitle)"),'Fill must check live application title');
+
 assert.ok(source.includes("run('audit-cv.js')"));
 assert.ok(source.includes("read('profile.json')"));
 assert.ok(!/\.click\s*\(/.test(source),'No automated click on any Workday control');
