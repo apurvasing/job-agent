@@ -90,41 +90,74 @@ async function handleAlphabet(page,before,argv){
     answer.toUpperCase()+').');
 }
 
-async function markPhone(page){
+// Resolve the Country Phone Code widget using its OWN label. Never treat
+// the unrelated "India" ADDRESS COUNTRY button as a phone-code selection.
+async function phoneWidget(page){
   return page.evaluate(()=>{
-    const visible=e=>!!e.getClientRects().length;
+    const visible=e=>!!e.getClientRects().length &&
+      getComputedStyle(e).visibility!=='hidden';
+    const n=t=>String(t||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
+    const isPhoneLabel=t=>/^country phone code\s*\*?$/i.test(n(t));
+    const inputs=[...document.querySelectorAll('input')].filter(visible);
     const label=e=>{
-      const labels=[...(e.labels||[])].map(l=>l.innerText.trim()).filter(Boolean);
+      const labels=[...(e.labels||[])].map(x=>n(x.innerText)).filter(Boolean);
       if(labels.length===1)return labels[0];
-      if(e.getAttribute('aria-label'))return e.getAttribute('aria-label');
+      const aria=e.getAttribute('aria-label')||'';
+      if(aria)return n(aria);
       let p=e.parentElement;
-      for(let i=0;i<3&&p;i++,p=p.parentElement){
-        const labs=[...p.querySelectorAll('label')];
-        if(labs.length===1&&p.querySelectorAll('input,textarea,select').length===1)
-          return labs[0].innerText.trim();
+      for(let depth=0;depth<4&&p;depth++,p=p.parentElement){
+        const labs=[...p.querySelectorAll('label')].filter(visible);
+        if(labs.length===1&&p.querySelectorAll('input,select,textarea').length===1)
+          return n(labs[0].innerText);
       }
       return '';
     };
-    const inputs=[...document.querySelectorAll('input')].filter(visible);
-    const candidates=inputs.filter(e=>/^country phone code\s*\*?$/i.test(label(e).trim()));
-    if(candidates.length!==1)return {ready:false,reason:'Phone code input not uniquely labelled',found:candidates.length};
-    const e=candidates[0];
-    e.setAttribute('data-jobagent-phone-search','1');
-    let p=e.parentElement;
-    for(let i=0;i<6&&p;i++,p=p.parentElement){
-      const labelText=(p.innerText||'').slice(0,450);
-      if(!/country phone code/i.test(labelText))continue;
-      const buttons=[...p.querySelectorAll('button,[role="button"]')].filter(visible)
-        .filter(b=>/^select one$/i.test((b.innerText||b.getAttribute('aria-label')||'').trim()));
-      if(buttons.length===1){
-        buttons[0].setAttribute('data-jobagent-phone-trigger','1');
-        break;
-      }
+    const matches=inputs.filter(e=>isPhoneLabel(label(e)));
+    if(matches.length!==1)
+      return {ready:false,reason:'Country Phone Code search input is not unique',count:matches.length};
+    const input=matches[0];
+    input.setAttribute('data-jobagent-phone-search','1');
+    // Search outward only until the FIRST smallest field container with
+    // the associated Country Phone Code label AND a single dropdown button.
+    let root=null,trigger=null;
+    for(let p=input.parentElement,depth=0;depth<9&&p;depth++,p=p.parentElement){
+      const fieldLabels=[...p.querySelectorAll('label,[data-automation-id="formFieldLabel"]')]
+        .filter(visible).filter(l=>isPhoneLabel(l.innerText));
+      if(!fieldLabels.length &&
+         !isPhoneLabel(p.getAttribute('aria-label')||''))continue;
+      const allButtons=[...p.querySelectorAll('button,[role="button"]')].filter(visible);
+      const dropdowns=allButtons.filter(b=>
+        /^(select one|india(?:\s*\(\s*\+?91\s*\))?|\+?\s*91)$/i.test(
+          n(b.innerText||b.getAttribute('aria-label')||'')) ||
+        /phone.*code/i.test(b.getAttribute('aria-label')||''));
+      // Parent container spanning the full form is NOT acceptable.
+      if(dropdowns.length!==1)continue;
+      const otherFields=[...p.querySelectorAll('input')].filter(visible)
+        .filter(e=>e!==input && /^(first|last|phone number|address|postal code)/i.test(label(e)));
+      if(otherFields.length)continue;
+      root=p;trigger=dropdowns[0];break;
     }
-    return {ready:true,readonly:!!e.readOnly,disabled:!!e.disabled,
-      placeholder:e.getAttribute('placeholder')||'',existingSelection:e.value};
+    if(!root || !trigger){
+      return {ready:false,reason:'Phone-code field and its dropdown could not be isolated',
+        inputFound:true,searchPlaceholder:input.getAttribute('placeholder')||'',
+        nearbyButtons:[...document.querySelectorAll('button,[role="button"]')]
+          .filter(visible).map(b=>n(b.innerText||b.getAttribute('aria-label')||''))
+          .filter(t=>/^(select one|india|\+?91)$/i.test(t)).slice(0,8)};
+    }
+    root.setAttribute('data-jobagent-phone-group','1');
+    trigger.setAttribute('data-jobagent-phone-trigger','1');
+    const selection=n(trigger.innerText||trigger.getAttribute('aria-label')||'');
+    const missing=/^select one$/i.test(selection)||!selection;
+    const selected=/\b(?:india)\b/i.test(selection)&&/\+?\s*91\b/.test(selection) ||
+      /^\+?\s*91\b/.test(selection);
+    const errors=[...root.querySelectorAll('[role="alert"],[aria-invalid="true"],[data-automation-id*="error"],[id*="error"]')]
+      .filter(visible).map(e=>n(e.innerText)).filter(Boolean).slice(0,5);
+    return {ready:true,selection:selection.slice(0,90),missing,selected,
+      disabled:!!input.disabled,readonly:!!input.readOnly,
+      inputPlaceholder:input.getAttribute('placeholder')||'',errors};
   });
 }
+async function markPhone(page){return phoneWidget(page);}
 async function findIndiaOption(page){
   return page.evaluate(()=>{
     const visible=e=>!!e.getClientRects().length &&
@@ -151,30 +184,26 @@ async function findIndiaOption(page){
   });
 }
 async function verifyPhone(page){
+  const scoped=await phoneWidget(page);
+  if(!scoped.ready)return {verified:false,reason:scoped.reason,details:scoped};
+  // Positive proof comes ONLY from the dropdown bound to this exact field.
+  // The previous code climbed seven ancestors and accidentally accepted
+  // +91 from a different part of Workday, causing a false "already selected".
+  if(scoped.missing || !scoped.selected)
+    return {verified:false,reason:'Country Phone Code dropdown does not display India (+91)',
+      details:scoped};
+  return {verified:true,method:'selected Country Phone Code dropdown value',details:scoped};
+}
+async function phoneErrors(page){
   return page.evaluate(()=>{
-    const vis=e=>!!e.getClientRects().length;
-    const norm=t=>String(t||'').replace(/\s+/g,' ').trim();
-    const anchors=[...document.querySelectorAll('input[data-jobagent-phone-search="1"],label,[role="group"]')]
-      .filter(vis).filter(e=>e.matches('input[data-jobagent-phone-search="1"]') ||
-        /^country phone code\s*\*?$/i.test(norm(e.innerText||'')));
-    for(const anchor of anchors){
-      let p=anchor.parentElement;
-      for(let i=0;i<7&&p;i++,p=p.parentElement){
-        const str=norm(p.innerText||'');
-        if(!/country phone code/i.test(str)||str.length>450)continue;
-        const buttons=[...p.querySelectorAll('button,[role="button"]')].filter(vis);
-        const chosen=buttons.some(b=>/\+\s*91\b/.test(norm(b.innerText||'')));
-        if(chosen)return {verified:true,method:'selected +91 in phone code control'};
-        const fields=[...p.querySelectorAll('input')].filter(vis);
-        if(fields.some(e=>/\+\s*91\b/.test(String(e.value||'')) &&
-           (!e.placeholder||!/search/i.test(e.placeholder))))
-          return {verified:true,method:'bound +91 in phone code field'};
-        const selected=[...p.querySelectorAll('[aria-selected="true"],[data-automation-id*="selected"]')]
-          .filter(vis).some(e=>/\+\s*91\b/.test(norm(e.innerText||'')));
-        if(selected)return {verified:true,method:'selected +91 value in phone code field'};
-      }
-    }
-    return {verified:false,reason:'Unable to verify +91 in selected phone-code control'};
+    const visible=e=>!!e.getClientRects().length;
+    const clean=t=>String(t||'').replace(/\s+/g,' ').trim()
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[email]')
+      .replace(/\+?\d[\d\s\-()]{8,}\d/g,'[phone]');
+    const candidates=[...document.querySelectorAll(
+      '[role="alert"],[aria-live="assertive"],[data-automation-id*="error"],[id*="error"]'
+    )].filter(visible).map(e=>clean(e.innerText)).filter(x=>x.length>=4&&x.length<250);
+    return [...new Set(candidates)].slice(0,12);
   });
 }
 async function handlePhoneCode(page,before){
@@ -182,11 +211,13 @@ async function handlePhoneCode(page,before){
     fail('Expected phone country code control is missing.');
   const marked=await markPhone(page);
   if(!marked.ready)fail('Cannot identify country phone code: '+marked.reason);
-  if((await verifyPhone(page)).verified){
+  const initial=await verifyPhone(page);
+  if(initial.verified){
     console.log('PHONE CODE: India (+91) was already selected; preserved.');
     return;
   }
   const input=page.locator('input[data-jobagent-phone-search="1"]');
+  if(!marked.ready)fail('Phone code dropdown cannot be targeted: '+JSON.stringify(marked));
   if(await input.count()!==1||marked.disabled)fail('Phone code search is not uniquely editable.');
   // Prefer the component's own dropdown trigger if present; it is anchored
   // to the phone-code field, never an unrelated 'Select One' button.
@@ -222,6 +253,7 @@ async function handlePhoneCode(page,before){
   const verified=await verifyPhone(page);
   if(!verified.verified){
     console.log('PHONE CODE OPTION CLICKED:',found.selectedText);
+    console.log('PHONE CODE CONTROL:',JSON.stringify(verified.details||{}));
     console.log('Selection not proven by UI. Confirm India (+91) manually before continuing.');
     fail('Country phone code has not been positively verified. Save and Continue not clicked.');
   }
@@ -279,6 +311,10 @@ async function advanceMyInformation(page,deps,argv=[]){
   if(!stage){
     const last=await inspect(page);
     const pending=(last.requiredPending||[]).join(', ')||'(not detected)';
+    const phone=await phoneWidget(page);
+    const errors=await phoneErrors(page);
+    console.log('PHONE CODE DROPDOWN:',JSON.stringify(phone));
+    console.log('WORKDAY VALIDATION ERRORS:',JSON.stringify(errors));
     console.log('DID NOT ADVANCE: Workday still shows My Information.');
     console.log('REMAINING REQUIRED FIELDS:',pending);
     console.log('Please share the current Workday validation messages or screenshot.');
