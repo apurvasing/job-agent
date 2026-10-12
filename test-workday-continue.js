@@ -6,9 +6,19 @@ const fs=require('node:fs');
 const {advanceMyInformation,alphabetQuestion,explicitHistory}=
   require('./workday-continue');
 const source=fs.readFileSync(require.resolve('./workday-continue'),'utf8');
-const {phoneTypeArg,explicitSource}=require('./workday-fields');
+const {phoneTypeArg,phoneTypeMatches,explicitSource,KEYS}=require('./workday-fields');
 const workdayFieldsSource=fs.readFileSync(require.resolve('./workday-fields'),'utf8');
 assert.equal(phoneTypeArg(['--phone-type=mobile']),'mobile');
+assert.ok(KEYS.phoneType.choices.includes('cell/mobile'),
+  'Workday Cell/Mobile must be accepted as an existing Mobile choice');
+assert.equal(phoneTypeMatches('Cell/Mobile','mobile'),true);
+assert.equal(phoneTypeMatches('Mobile','mobile'),true);
+assert.equal(phoneTypeMatches('Cell Phone','mobile'),true);
+assert.equal(phoneTypeMatches('Work','mobile'),false);
+assert.equal(phoneTypeMatches('Home','mobile'),false);
+assert.equal(phoneTypeMatches('Home','home'),true);
+assert.equal(phoneTypeMatches('Cell/Mobile','home'),false);
+assert.equal(phoneTypeMatches('Other','mobile'),false);
 assert.equal(phoneTypeArg(['--phone-type=home']),'home');
 assert.throws(()=>phoneTypeArg([]),/Confirm your actual phone type/);
 assert.throws(()=>phoneTypeArg(['--phone-type=unknown']));
