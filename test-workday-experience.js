@@ -32,6 +32,10 @@ assert.ok(source.includes("header.toString()!=='%PDF-'"),
   'CV upload must validate real PDF signature');
 assert.ok(source.includes("item.setInputFiles([pdf]"),
   'Hidden multi-file input must receive exactly one verified PDF');
+assert.ok(source.includes("argv.includes('--setup')"),
+  'One-shot setup should orchestrate CV-backed work, upload, then education');
+assert.ok(source.includes("if(!work.done)stop("),
+  'One-shot setup must halt before upload when work history is incomplete');
 assert.ok(source.includes("argv.includes('--open-education')"),
   'Education form opener must be reachable');
 assert.ok(source.includes("candidates=before.adds.filter(a=>a.section==='education')"),
