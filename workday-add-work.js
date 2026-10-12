@@ -98,9 +98,13 @@ function identityMatch(card,record){
    return allowed.includes(norm(card.title));
  }
  // Only known equivalent registered business names may differ.
- return norm(card.company)==='ezkarma' &&
-        norm(record.company)==='ezkarma formerly zenten' &&
-        norm(card.title)===norm(record.title);
+ return (norm(card.company)==='ezkarma' &&
+         norm(record.company)==='ezkarma formerly zenten' &&
+         norm(card.title)===norm(record.title)) ||
+        (norm(card.company)==='pandora it solutions pvt ltd' &&
+         norm(record.company)==='pandora it solutions' &&
+         norm(card.title)==='jr developer software engineer start up saas' &&
+         norm(record.title)==='jr developer software engineer');
 }
 async function correctStrictTitles(page,records){
  const state=await inspectWorkCards(page);
