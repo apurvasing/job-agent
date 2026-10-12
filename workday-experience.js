@@ -202,6 +202,13 @@ async function uploadAuditedCV(page,manifest){
   console.log('Upload visibility is not proof the employer received the file.');
   return {status:'attachment-visible'};
 }
+async function inspectSkills(page){
+ const state=await mapExperience(page);
+ const skillsAdds=state.adds.filter(a=>a.section==='skills');
+ const skillFields=state.fields.filter(f=>/skill/i.test(f.label));
+ console.log('SKILLS FIELD DISCOVERY:',JSON.stringify({adds:skillsAdds,fields:skillFields}));
+ return {adds:skillsAdds,fields:skillFields};
+}
 async function experience(page,deps,argv=[]){
   const allowed=new Set(['--open-work','--open-education','--upload-cv','--fill-work','--add-next-work','--add-all-work','--setup']);
   if(argv.some(a=>!allowed.has(a)&&!/^--work-index=\d+$/.test(a)))
@@ -239,7 +246,7 @@ async function experience(page,deps,argv=[]){
       try{await openEducation(page);}
       catch(e){unresolved.push({section:'Education',reason:String(e.message||e)});}
     }
-    console.log('SKILLS SECTION MAP:',JSON.stringify((await mapExperience(page)).adds.filter(a=>a.section==='skills')));
+    await inspectSkills(page);
     console.log('WORKDAY SETUP:',JSON.stringify({work,resume,education:'OPEN_FOR_CV_VERIFIED_ENTRY',unresolved,submitted:false}));
     console.log('STOPPED BEFORE SAVE AND CONTINUE OR FINAL SUBMISSION.');
     return {work,resume,education:'open',unresolved,submitted:false};
@@ -278,4 +285,4 @@ async function experience(page,deps,argv=[]){
   console.log('STOPPED BEFORE SAVE AND CONTINUE OR FINAL SUBMISSION.');
   return result;
 }
-module.exports={experience,mapExperience,checkStage,SECTION_TITLES,openEducation};
+module.exports={experience,mapExperience,checkStage,SECTION_TITLES,openEducation,inspectSkills};
