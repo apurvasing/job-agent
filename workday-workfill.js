@@ -212,6 +212,8 @@ async function fillOpenWork(page,deps,argv=[]){
   await fillOne(page,'I currently work here',record.dates.current,'checkbox');
   let start=await fillMonthYear(page,'start',record.dates.start,scoped,pandora && record.dates.start.year===2010 && record.dates.start.month===1);
   console.log('START DATE:',start.done?'verified':start.reason);
+  if(!start.done && (start.observed!==undefined||start.attempts))
+    console.log('START DATE RETAINED VALUE:',JSON.stringify({observed:start.observed,expected:start.expected,attempts:start.attempts}));
   if(!start.done && start.diagnostic)
     console.log('DATE WIDGET DIAGNOSTIC:',JSON.stringify(start.diagnostic));
   if(!start.done && Array.isArray(start.options))
