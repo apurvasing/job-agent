@@ -25,6 +25,11 @@ const card=(i,{blank=false,partial=false}={})=>{
 };
 const one=card(0);
 assert.equal(cardRecordIndex(one,records),0);
+assert.equal(cardRecordIndex({index:3,company:'Bare Anatomy',
+ title:'Sr. Tech & Growth Product Manager - (Start-UP) | FMCG'},[
+ ...records,{company:'Bare Anatomy (Onesto Labs)',title:'Sr. Tech & Growth Product Manager'}
+]),3,'Previously entered Bare Anatomy startup FMCG title must match existing audited work');
+
 assert.equal(cardRecordIndex({index:0,company:'Junglee Games',
  title:'Senior Product Manager | Gaming, AI, Salesforce and SAAS'},[
  {...records[0],title:'Senior Product Manager'},records[1],records[2]
