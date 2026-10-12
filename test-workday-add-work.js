@@ -25,6 +25,12 @@ const card=(i,{blank=false,partial=false}={})=>{
 };
 const one=card(0);
 assert.equal(cardRecordIndex(one,records),0);
+assert.equal(cardRecordIndex({...card(1),title:'Product-Owner'},[
+  records[0],{...records[1],title:'Product Owner'},records[2]]),1,
+  'Punctuation-only title differences should not create duplicate jobs');
+assert.throws(()=>cardRecordIndex({...card(1),title:'Unexpected Job Title'},records),
+  /matchingCompanyCandidates/,
+  'Unknown Workday identity must stop with candidate diagnostics');
 assert.equal(cardComplete(one,records[0]),true);
 assert.equal(cardComplete(card(1),records[1]),true);
 assert.equal(analyzeCards([one],records).nextIndex,1);
