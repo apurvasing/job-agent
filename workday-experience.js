@@ -222,19 +222,27 @@ async function experience(page,deps,argv=[]){
     // audited PDF, then open Education for verified manual entry.
     // Never continue after a partial work-history write.
     const work=await addAllRemainingWork(page,{...deps,checkStage});
-    if(!work.done)stop('Work history incomplete. Setup stopped before upload/education: '+JSON.stringify(work));
+    const unresolved=[];
+    if(!work.done){
+      unresolved.push({section:'Work Experience',reason:'Incomplete work dates or fields',details:work});
+      console.log('WORK HISTORY NEEDS REVIEW; continuing independent sections without submitting:',JSON.stringify(work));
+    }
     await checkStage(page,deps);
-    const resume=await uploadAuditedCV(page,manifest);
+    let resume;
+    try{resume=await uploadAuditedCV(page,manifest);}
+    catch(e){unresolved.push({section:'Resume/CV',reason:String(e.message||e)});resume={status:'needs-review'};}
     await checkStage(page,deps);
     const edu=await mapExperience(page);
     if(edu.fields.some(f=>/^(school|university|institution|degree|field of study|grade|gpa)$/i.test(f.label))){
       console.log('EDUCATION FORM ALREADY OPEN; no second Add clicked.');
     }else{
-      await openEducation(page);
+      try{await openEducation(page);}
+      catch(e){unresolved.push({section:'Education',reason:String(e.message||e)});}
     }
-    console.log('WORKDAY SETUP:',JSON.stringify({work,resume,education:'OPEN_FOR_CV_VERIFIED_ENTRY',submitted:false}));
+    console.log('SKILLS SECTION MAP:',JSON.stringify((await mapExperience(page)).adds.filter(a=>a.section==='skills')));
+    console.log('WORKDAY SETUP:',JSON.stringify({work,resume,education:'OPEN_FOR_CV_VERIFIED_ENTRY',unresolved,submitted:false}));
     console.log('STOPPED BEFORE SAVE AND CONTINUE OR FINAL SUBMISSION.');
-    return {work,resume,education:'open',submitted:false};
+    return {work,resume,education:'open',unresolved,submitted:false};
   }
   if(argv.includes('--add-next-work')||argv.includes('--add-all-work')){
     const actionDeps={...deps,checkStage};
