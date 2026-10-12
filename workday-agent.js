@@ -306,6 +306,50 @@ async function prepare(page,ctx){
   console.log('AUDITED WORKDAY CV READY:',pdf);
   console.log('NEXT: node workday-agent.js --inspect');
 }
+async function repairFailedAudit(page,ctx){
+  if(!validUrl(page.url(),true))stop('Wrong Workday requisition.');
+  const visible=await inspect(page);
+  const job=read('current_job.json'),cv=read('tailored_cv.json'),audit=read('cv_audit.json');
+  if(visible.closed||!visible.activeRole||!validUrl(job.url,true)||
+     norm(job.company)!==norm(CONFIG.company)||norm(job.title)!==norm(visible.activeRole)||
+     norm(cv.target?.company)!==norm(job.company)||norm(cv.target?.role)!==norm(job.title))
+    stop('Saved job, current application and tailored CV do not match. No repair.');
+  if(audit.status!=='FAIL'||!Array.isArray(audit.unsupportedClaims)||
+     !audit.unsupportedClaims.length||
+     audit.unsupportedClaims.some(x=>!/\bactivation\b/i.test(String(x.claim||'')+' '+String(x.reason||''))))
+    stop('Only activation-related factual audit failures are eligible for this repair.');
+  const identity=await confirmedWorkdayRecord(page,ctx);
+  if(!identity.confirmed||norm(identity.backend.title)!==norm(job.title))
+    stop('Workday requisition/title not backend-verified. No repair.');
+  const currentJD=await workdayDescriptionAsText(page,identity.backend.description);
+  if(currentJD!==job.description)stop('JD changed since tailoring. No repair.');
+  console.log('REPAIRING AUDIT-REJECTED ACTIVATION CLAIM ONLY:',CONFIG.req);
+  run('repair-cv.js');
+  run('audit-cv.js');
+  run('validate-cv.js');
+  run('generate-cv.js');
+  const after=read('cv_audit.json'),afterCV=read('tailored_cv.json');
+  const pdf=path.join(__dirname,'CV',safe(CONFIG.company),safe(job.title),'Apurva_Singh_CV.pdf');
+  if(after.status!=='PASS'||!Array.isArray(after.unsupportedClaims)||after.unsupportedClaims.length||
+     norm(afterCV.target?.company)!==norm(job.company)||
+     norm(afterCV.target?.role)!==norm(job.title)||!fs.existsSync(pdf)||
+     fs.statSync(pdf).size<1000||
+     fs.statSync(pdf).mtimeMs<Date.parse(job.extractedAt)-2000)
+    stop('Repaired CV did not pass fresh audit, identity, or PDF freshness checks.');
+  saveVerifiedRoleEvidence(identity.backend);
+  const context=createJobContext({source:'Workday',sourceUrl:job.url,
+    sourceJobId:CONFIG.req,company:job.company,title:job.title,description:job.description});
+  saveJobContext(context);
+  const record={version:2,req:CONFIG.req,host:CONFIG.host,roleTitle:job.title,
+    verifiedBackend:true,apiDescriptionHash:hash(identity.backend.description),
+    contextId:context.id,cvPath:pdf,cvHash:hash(fs.readFileSync(pdf)),
+    jobHash:hash(JSON.stringify(job)),preparedAt:new Date().toISOString(),submitted:false};
+  fs.mkdirSync(path.dirname(manifest),{recursive:true,mode:0o700});
+  fs.writeFileSync(manifest+'.tmp',JSON.stringify(record,null,2)+'\n',{mode:0o600});
+  fs.renameSync(manifest+'.tmp',manifest);
+  console.log('AUDITED WORKDAY CV READY:',pdf);
+  console.log('NEXT: node workday-agent.js --fill');
+}
 function prepared(){
   if(!fs.existsSync(manifest))stop('No job-specific Workday CV. Run --prepare first.');
   const m=JSON.parse(fs.readFileSync(manifest,'utf8'));
