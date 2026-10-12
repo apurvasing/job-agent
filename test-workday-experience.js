@@ -8,6 +8,10 @@ const dateModule=require('./workday-date-controls');
 const continueSource=fs.readFileSync(require.resolve('./workday-continue'),'utf8');
 const skillSelectorSource=fs.readFileSync(require.resolve('./workday-select-skills'),'utf8');
 assert.ok(skillSelectorSource.includes("e.labels||[]"),'Skills selector must recognize native labels');
+assert.ok(skillSelectorSource.includes(String.raw`/^type to add skills\s*\*?$/i`),
+ 'Skills label matcher must accept Type to Add Skills');
+assert.ok(!skillSelectorSource.includes(String.raw`/^type to add skills\\s*\\*?$/i`),
+ 'Double-escaped skills regex prevents matching actual Workday field');
 assert.ok(skillSelectorSource.includes("data-jobagent-skills-input"),'Skills selector must use uniquely tagged input');
 assert.ok(skillSelectorSource.includes("if(mapped.count!==1)"),'Missing skills field should stop skills stage once');
 
