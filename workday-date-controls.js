@@ -123,7 +123,7 @@ async function choose(page,label,pos,date,allowPandoraStartYearRepair=false){
    // Correct a conflicting year ONLY for Pandora's audited January 2010
    // start date, after the caller has verified the exact employment card.
    if(allowPandoraStartYearRepair && label==='Year' && pos===0 &&
-      date.year===2010 && date.month===1 && /^\\d{4}$/.test(clean(before))){
+      date.year===2010 && date.month===1 && /^\d{4}$/.test(clean(before))){
      await field.fill('2010',{timeout:5000});
      await field.press('Tab',{timeout:3000});
      const retained=await field.inputValue().catch(()=>'');
