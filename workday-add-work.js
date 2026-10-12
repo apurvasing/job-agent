@@ -126,20 +126,27 @@ async function locateAddAnother(page){
   const text=e=>String(e.innerText||e.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim();
   const btn=[...document.querySelectorAll('button,[role="button"]')]
     .filter(vis).filter(e=>/^add another$/i.test(text(e)));
-  if(btn.length!==1)return {ready:false,reason:'Add Another button is not unique',count:btn.length};
-  const target=btn[0];
+  // Multiple sections may each expose an Add Another; scope by heading.
+  if(!btn.length)return {ready:false,reason:'No Add Another buttons visible'};
   const headings=[...document.querySelectorAll(
     'h1,h2,h3,h4,h5,h6,[role="heading"],legend,span,strong,p,[data-automation-id*="sectionTitle"]'
   )].filter(vis)
     .filter(e=>/^(work experience|education|certifications|languages|skills|resume\/cv|websites)$/i.test(text(e)))
     .filter(e=>![...e.children].some(ch=>text(ch)===text(e)));
-  const preceding=headings.filter(e=>!!(e.compareDocumentPosition(target)&Node.DOCUMENT_POSITION_FOLLOWING));
-  const nearby=preceding.at(-1);
-  if(!nearby || !/^work experience$/i.test(text(nearby)))
-    return {ready:false,reason:'Add Another is not inside Work Experience',
-      nearestSection:nearby?text(nearby):'(none)'};
-  target.setAttribute('data-jobagent-work-add-another','1');
-  return {ready:true,section:'Work Experience'};
+  const tagged=btn.map(button=>{
+    const preceding=headings.filter(h=>!!(h.compareDocumentPosition(button)&Node.DOCUMENT_POSITION_FOLLOWING));
+    const nearby=preceding.at(-1);
+    return {button,section:nearby?text(nearby):'(none)'};
+  });
+  const work=tagged.filter(x=>/^work experience$/i.test(x.section));
+  document.querySelectorAll('[data-jobagent-work-add-another]').forEach(e=>
+    e.removeAttribute('data-jobagent-work-add-another'));
+  if(work.length!==1)
+    return {ready:false,reason:'Work Experience Add Another is not unique',
+      totalButtons:btn.length,workButtons:work.length,
+      sections:tagged.map(x=>x.section)};
+  work[0].button.setAttribute('data-jobagent-work-add-another','1');
+  return {ready:true,section:'Work Experience',otherButtons:btn.length-1};
  });
 }
 async function tagBlank(page,index){
