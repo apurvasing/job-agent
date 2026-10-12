@@ -179,14 +179,14 @@ async function experience(page,deps,argv=[]){
   const {manifest}=await checkStage(page,deps);
   console.log('MY EXPERIENCE: JR4941 | audited CV confirmed');
   let result=await mapExperience(page);
-  console.log('SECTION MAP:',JSON.stringify(result,null,2));
   if(argv.includes('--fill-work')){
-    await fillOpenWork(page,{...deps,checkStage},argv.filter(a=>/^--work-index=/.test(a)));
-    result=await mapExperience(page);
-    console.log('AFTER WORK FILL:',JSON.stringify(result,null,2));
+    const filled=await fillOpenWork(page,{...deps,checkStage},
+      argv.filter(a=>/^--work-index=/.test(a)));
+    console.log('WORK HISTORY RESULT:',JSON.stringify(filled));
     console.log('STOPPED BEFORE SAVE AND CONTINUE OR FINAL SUBMISSION.');
-    return result;
+    return filled;
   }
+  console.log('SECTION MAP:',JSON.stringify(result,null,2));
   if(argv.includes('--upload-cv')){
     await uploadAuditedCV(page,manifest);
     result=await mapExperience(page);
