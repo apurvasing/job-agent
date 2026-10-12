@@ -7,6 +7,10 @@ const source=fs.readFileSync(require.resolve('./workday-experience'),'utf8');
 const dateModule=require('./workday-date-controls');
 const continueSource=fs.readFileSync(require.resolve('./workday-continue'),'utf8');
 const skillSelectorSource=fs.readFileSync(require.resolve('./workday-select-skills'),'utf8');
+assert.ok(skillSelectorSource.includes('noItemsSeen>=3'),'Stop repeated polling after No Items');
+assert.ok(skillSelectorSource.includes("input.press('Enter'"),'Try a single Enter fallback');
+assert.ok(skillSelectorSource.includes('after.count>before'),'Verify new skill chip before claiming success');
+
 assert.ok(skillSelectorSource.includes("e.labels||[]"),'Skills selector must recognize native labels');
 assert.ok(skillSelectorSource.includes(String.raw`/^type to add skills\s*\*?$/i`),
  'Skills label matcher must accept Type to Add Skills');
