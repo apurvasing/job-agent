@@ -5,7 +5,7 @@
 // with the exact field label on the same form.
 const KEYS={
   source:{label:'How Did You Hear About Us?',answer:'LinkedIn',choices:['linkedin']},
-  phoneType:{label:'Phone Device Type',answer:'Mobile',choices:['mobile','mobile phone','cell phone','cellular']}
+  phoneType:{label:'Phone Device Type',answer:'Mobile',choices:['mobile','mobile phone','cell phone','cellular','cell/mobile']}
 };
 const norm=v=>String(v||'').toLowerCase().replace(/\u00a0/g,' ').replace(/\s+/g,' ').replace(/[?*:\s]+$/g,'').trim();
 const stop=v=>{throw new Error(v);};
@@ -21,6 +21,14 @@ function explicitSource(argv){
   const v=flags.length?String(flags[0].split('=')[1]).toLowerCase():'linkedin';
   if(v!=='linkedin')stop('Only the user-provided LinkedIn application source is supported.');
   return v;
+}
+// Treat the site's Cell/Mobile label as Mobile, but never infer
+// Mobile from an unrelated home/work answer.
+function phoneTypeMatches(selection,requested){
+  if(!['mobile','home','work'].includes(requested))return false;
+  if(requested==='mobile')
+    return KEYS.phoneType.choices.some(choice=>norm(choice)===norm(selection));
+  return norm(selection)===requested;
 }
 async function locate(page,key){
   if(!KEYS[key])stop('Unknown field key.');
@@ -141,4 +149,4 @@ async function fillDiscoveredRequired(page,argv){
   await choose(page,'phoneType',targets);
   return {source:'LinkedIn',phoneType};
 }
-module.exports={fillDiscoveredRequired,locate,choose,phoneTypeArg,explicitSource,KEYS};
+module.exports={fillDiscoveredRequired,locate,choose,phoneTypeArg,phoneTypeMatches,explicitSource,KEYS};
