@@ -25,6 +25,11 @@ const card=(i,{blank=false,partial=false}={})=>{
 };
 const one=card(0);
 assert.equal(cardRecordIndex(one,records),0);
+assert.equal(cardRecordIndex({index:3,company:'Bare Anatomy',title:'Product Manager'},[
+ records[0],records[1],records[2],
+ {company:'Bare Anatomy (Onesto Labs)',title:'Sr. Tech & Growth Product Manager'}
+]),3,'Simplified Bare Anatomy Product Manager title must match audited record');
+
 assert.equal(cardRecordIndex({index:3,company:'Bare Anatomy',
  title:'Sr. Tech & Growth Product Manager'},[
  records[0],records[1],records[2],
