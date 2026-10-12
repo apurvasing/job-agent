@@ -25,6 +25,11 @@ const card=(i,{blank=false,partial=false}={})=>{
 };
 const one=card(0);
 assert.equal(cardRecordIndex(one,records),0);
+assert.equal(cardRecordIndex({index:4,company:'ezKarma',
+ title:'Tech & Growth Product Manager - (Start-UP) | Data Research and Gaming'},
+ [{company:'ezkarma (formerly Zenten)',title:'Product Manager'}]),0,
+ 'Existing ezKarma long title must map to the CV employer rather than create duplicate');
+
 assert.equal(cardRecordIndex({index:3,company:'Bare Anatomy',
  title:'Sr. Tech & Growth Product Manager - (Start-UP) | FMCG'},[
  ...records,{company:'Bare Anatomy (Onesto Labs)',title:'Sr. Tech & Growth Product Manager'}
