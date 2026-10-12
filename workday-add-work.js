@@ -76,7 +76,8 @@ async function inspectWorkCards(page){
 const STRICT_TITLES=[
  {cvCompany:'amadeus',workdayCompanies:['amadeus'],title:'Product Manager'},
  {cvCompany:'spicejet airlines spicetech',workdayCompanies:['spicejet','spicejet airlines spicetech'],title:'Senior Product Manager'},
- {cvCompany:'bare anatomy onesto labs',workdayCompanies:['bare anatomy','bare anatomy onesto labs'],title:'Product Manager'}
+ {cvCompany:'bare anatomy onesto labs',workdayCompanies:['bare anatomy','bare anatomy onesto labs'],title:'Product Manager'},
+ {cvCompany:'pandora it solutions',workdayCompanies:['pandora it solutions','pandora it solutions pvt ltd'],title:'Software Engineer'}
 ];
 function strictTitleFor(record){
  return STRICT_TITLES.find(x=>norm(record.company)===x.cvCompany)?.title||null;
@@ -94,7 +95,9 @@ function identityMatch(card,record){
     :rule.cvCompany==='spicejet airlines spicetech'
       ?['sr product owner tech product manager','sr product manager tech product manager',
         'senior product manager']
-      :['sr tech growth product manager','product manager'];
+      :rule.cvCompany==='bare anatomy onesto labs'
+        ?['sr tech growth product manager','product manager']
+        :['jr developer software engineer start up saas','jr developer software engineer','software engineer'];
    return allowed.includes(norm(card.title));
  }
  // Only known equivalent registered business names may differ.
