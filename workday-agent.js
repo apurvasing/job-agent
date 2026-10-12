@@ -93,40 +93,96 @@ async function inspect(page){
       view:headings.find(h=>/my information|my experience|application questions|voluntary disclosures|review|resume/i.test(h))||''};
   });
 }
+// Read-only Workday CXS lookup. Workday's React/SPA listing sometimes
+// renders a blank page, but a public structured requisition may still exist.
+// Never infer a requisition ID solely from its URL: require the API record.
+async function fetchWorkdayRecord(page,ctx){
+  if(!validUrl(page.url(),true))stop('Wrong Workday URL for CXS verification');
+  const posting=listingUrl(page.url());
+  const u=new URL(posting);
+  const jobSuffix=u.pathname.split('/job/')[1]||'';
+  if(!jobSuffix||!/_JR4941$/i.test(jobSuffix))
+    stop('Workday API lookup blocked for unverified job suffix.');
+  const endpoint=u.origin+'/wday/cxs/google/'+CONFIG.board+'/job/'+jobSuffix;
+  let response;
+  try{
+    response=await ctx.request.get(endpoint,{timeout:17000,failOnStatusCode:false,maxRedirects:3});
+  }catch(e){
+    return {status:'NETWORK_ERROR',httpStatus:null,jobReqId:'',title:'',
+      description:'',error:String(e.message||e).slice(0,170)};
+  }
+  const redirected=new URL(response.url());
+  if(redirected.origin!==u.origin)
+    return {status:'UNEXPECTED_REDIRECT',httpStatus:response.status(),
+      jobReqId:'',title:'',description:''};
+  const httpStatus=response.status();
+  if(!response.ok())
+    return {status:'UNAVAILABLE',httpStatus,jobReqId:'',title:'',description:''};
+  let body;
+  try{body=await response.json();}catch{
+    return {status:'NOT_JSON',httpStatus,jobReqId:'',title:'',description:''};
+  }
+  const data=body?.jobPostingInfo||body?.jobPosting||{};
+  const jobReqId=String(data.jobReqId||body?.jobReqId||'').trim();
+  const title=String(data.title||body?.title||'').trim();
+  const description=String(data.jobDescription||body?.jobDescription||'').trim();
+  return {status:'RECORD_FOUND',httpStatus,jobReqId,title,description,
+    canApply:data.canApply??body?.canApply??null};
+}
+async function confirmedWorkdayRecord(page,ctx){
+  const observed=await inspect(page);
+  const backend=await fetchWorkdayRecord(page,ctx);
+  const confirmed=backend.status==='RECORD_FOUND'&&
+    backend.jobReqId===CONFIG.req&&
+    !!observed.activeRole&&norm(backend.title)===norm(observed.activeRole)&&
+    backend.description.length>=450&&
+    /(?:large language models|llms?|artificial intelligence|generative ai)/i.test(backend.description);
+  return {confirmed,backend,observed};
+}
+async function workdayDescriptionAsText(page,html){
+  // Browser HTML parsing is read-only and makes no external requests.
+  return page.evaluate(value=>{
+    const doc=new DOMParser().parseFromString(value,'text/html');
+    for(const e of doc.querySelectorAll('script,style,svg'))e.remove();
+    return (doc.body?.innerText||doc.body?.textContent||'')
+      .replace(/\r/g,'').replace(/\n{3,}/g,'\n\n').trim();
+  },html);
+}
 async function verifyWorkdayRole(page,ctx){
   if(!validUrl(page.url(),true))stop('Cannot verify: application URL does not match '+CONFIG.req);
-  const application=await inspect(page);
-  const listing=listingUrl(page.url());
-  const temp=await ctx.newPage();
-  try{
-    await temp.goto(listing,{waitUntil:'domcontentloaded',timeout:40000});
-    await temp.waitForTimeout(1800);
-    const listingState=await temp.evaluate(()=>{
-      const vis=e=>!!e.getClientRects().length;
-      const headings=[...document.querySelectorAll('h1,h2,[data-automation-id="jobPostingHeader"]')]
-        .filter(vis).map(e=>e.innerText.trim()).filter(Boolean);
-      const main=headings.find(x=>/^product manager\s*[-–]/i.test(x))||'';
-      const body=document.body.innerText||'';
-      const id=body.match(/\bJR4941\b/)?.[0]||'';
-      const blocked=/job is no longer available|posting has expired|no longer accepting applications|position has been filled|job is closed/i.test(body);
-      return {postingTitle:main,displayedRequisition:id,closed:blocked,
-        headings:headings.slice(0,8)};
-    });
-    const matching=!!listingState.postingTitle&&!!application.activeRole&&
-      norm(listingState.postingTitle)===norm(application.activeRole);
-    const status=matching&&listingState.displayedRequisition===CONFIG.req&&!listingState.closed
-      ?'SAME_TITLE_AND_REQUISITION_VERIFIED'
-      :'TITLE_OR_REQUISITION_UNVERIFIED';
-    console.log('WORKDAY ROLE VERIFICATION:',JSON.stringify({
-      requisitionFromUrl:CONFIG.req,applicationTitle:application.activeRole,
-      listingUrl:listing,listingTitle:listingState.postingTitle,
-      requisitionShownOnListing:listingState.displayedRequisition,
-      listingClosed:listingState.closed,status,
-      configuredTarget:CONFIG.title
-    },null,2));
-    console.log('READ-ONLY: NO FORM CHANGES, CV REGENERATION OR SUBMISSION.');
-    return status;
-  }finally{await temp.close().catch(()=>{});}
+  const r=await confirmedWorkdayRecord(page,ctx);
+  const result={
+    requisitionFromUrl:CONFIG.req,
+    applicationTitle:r.observed.activeRole,
+    configuredTarget:CONFIG.title,
+    workdayApiStatus:r.backend.status,
+    workdayApiHttpStatus:r.backend.httpStatus,
+    workdayApiRequisition:r.backend.jobReqId,
+    workdayApiTitle:r.backend.title,
+    workdayJobDescriptionCharacters:r.backend.description.length,
+    status:r.confirmed?'WORKDAY_REQUISITION_AND_TITLE_VERIFIED':
+      'WORKDAY_REQUISITION_OR_TITLE_UNVERIFIED'
+  };
+  console.log('WORKDAY ROLE VERIFICATION:',JSON.stringify(result,null,2));
+  if(r.confirmed) {
+    const evidence={
+      version:1,req:CONFIG.req,
+      apiTitle:r.backend.title,
+      apiDescriptionHash:hash(r.backend.description),
+      verifiedAt:new Date().toISOString(),
+      verifiedBy:'same-origin Workday CXS requisition + live application title',
+      submitted:false
+    };
+    const filename=path.join(__dirname,'application_sessions','workday-JR4941-role-evidence.json');
+    fs.mkdirSync(path.dirname(filename),{recursive:true,mode:0o700});
+    fs.writeFileSync(filename+'.tmp',JSON.stringify(evidence,null,2)+'\n',{mode:0o600});
+    fs.renameSync(filename+'.tmp',filename);
+    console.log('BACKEND JOB ID VERIFIED. Next: node workday-agent.js --prepare');
+  } else {
+    console.log('NOT VERIFIED. Do not run --prepare or --fill; share this output for review.');
+  }
+  console.log('NO FORM CHANGES, CV REGENERATION OR SUBMISSION.');
+  return result.status;
 }
 
 async function capturePosting(page,ctx){
