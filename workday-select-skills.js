@@ -69,8 +69,17 @@ async function selectSkills(page,candidates){
        const selectors='[role="option"],[data-automation-id*="promptOption"],[data-automation-id*="suggestion"],[role="listbox"] li,[data-automation-id*="searchResult"],[data-automation-id*="menuItem"]';
        const items=[...document.querySelectorAll(selectors)].filter(visible);
        const exact=items.filter(e=>n(e.innerText||e.getAttribute('aria-label'))===n(name));
-       if(exact.length===1)exact[0].setAttribute('data-jobagent-skill-match','1');
-       return {count:exact.length,visibleSuggestions:items.map(e=>(e.innerText||e.getAttribute('aria-label')||'').trim().slice(0,80)).filter(Boolean).slice(0,10)};
+       // Workday nests several selector elements with the same text inside
+       // ONE suggestion. Collapse ancestor/descendant duplicates, but never
+       // collapse separate sibling options with identical text.
+       const leaves=exact.filter(e=>!exact.some(other=>other!==e&&e.contains(other)));
+       const targets=[];
+       for(const leaf of leaves){
+         const option=leaf.closest('[role="option"],[data-automation-id*="promptOption"],[data-automation-id*="searchResult"],[data-automation-id*="menuItem"],li')||leaf;
+         if(!targets.some(e=>e===option))targets.push(option);
+       }
+       if(targets.length===1)targets[0].setAttribute('data-jobagent-skill-match','1');
+       return {count:targets.length,rawMatches:exact.length,visibleSuggestions:items.map(e=>(e.innerText||e.getAttribute('aria-label')||'').trim().slice(0,80)).filter(Boolean).slice(0,10)};
      },skill);
      target=diagnostic.count;
      if(target===1||target>1)break;
