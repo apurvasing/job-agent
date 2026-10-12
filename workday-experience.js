@@ -159,13 +159,15 @@ async function uploadAuditedCV(page,manifest){
     console.log('FILE SLOT ALREADY CONTAINS AN ATTACHMENT; not overwriting.');
     return {status:'attachment-present-not-overwritten'};
   }
-  let choices=fileSlots.filter(x=>x.associated&&!x.multiple);
+  let choices=fileSlots.filter(x=>x.associated);
   // If there is just one file input on My Experience and no explicit
   // contextual label, still require manual review rather than guessing.
   if(choices.length!==1){
-    // A single PDF-compatible file input on this verified My Experience page
-    // can be used if no competing file input exists. Multiple inputs always stop.
-    if(fileSlots.length===1&&!fileSlots[0].multiple &&
+    // Workday uses a hidden <input type="file" multiple> behind "Select files".
+    // The multiple attribute permits ONE file as well and must not block CV upload.
+    // Only fall back when there is exactly one file input anywhere on this
+    // identity-verified page and it explicitly permits PDF or has no accept filter.
+    if(fileSlots.length===1 &&
        (!fileSlots[0].accept||fileSlots[0].accept.toLowerCase().includes('pdf')))
       choices=[fileSlots[0]];
     else stop('Audited resume upload field not uniquely identified: '+
@@ -176,7 +178,14 @@ async function uploadAuditedCV(page,manifest){
     stop('Audited PDF is missing or invalid; upload blocked.');
   const item=page.locator('input[data-jobagent-experience-file="'+choices[0].index+'"]');
   if(await item.count()!==1)stop('Resume upload field changed; no upload.');
-  await item.setInputFiles(pdf,{timeout:7000});
+  // Check the actual file signature rather than trusting a .pdf extension.
+  const fd=fs.openSync(pdf,'r'),header=Buffer.alloc(5);
+  try{if(fs.readSync(fd,header,0,5,0)!==5||header.toString()!=='%PDF-')
+    stop('Audited CV is not a PDF; no upload.');}
+  finally{fs.closeSync(fd);}
+  // setInputFiles works with hidden Workday inputs and accepts a one-file list
+  // even when the HTML input has multiple=true.
+  await item.setInputFiles([pdf],{timeout:7000});
   await page.waitForTimeout(600);
   const proof=await page.evaluate(filename=>{
     const names=[...document.querySelectorAll('input[type="file"]')].flatMap(e=>
