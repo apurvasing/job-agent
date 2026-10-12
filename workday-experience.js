@@ -196,7 +196,7 @@ async function uploadAuditedCV(page,manifest){
 async function experience(page,deps,argv=[]){
   const allowed=new Set(['--open-work','--open-education','--upload-cv','--fill-work','--add-next-work','--add-all-work']);
   if(argv.some(a=>!allowed.has(a)&&!/^--work-index=\d+$/.test(a)))
-    stop('Usage: --experience [--open-work] [--upload-cv] [--fill-work] [--work-index=N] [--add-next-work] [--add-all-work]');
+    stop('Usage: --experience [--open-work | --open-education | --upload-cv | --fill-work | --add-next-work | --add-all-work] [--work-index=N]');
   if(argv.some(a=>/^--work-index=/.test(a))&&!argv.includes('--fill-work'))
     stop('--work-index is permitted only with --fill-work.');
   const actions=['--open-work','--open-education','--upload-cv','--fill-work','--add-next-work','--add-all-work']
