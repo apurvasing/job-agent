@@ -56,7 +56,7 @@ async function selectSkills(page,candidates){
    await input.fill(skill,{timeout:4000});
    // Workday suggestions arrive asynchronously. Poll the live popup instead
    // of racing it with a fixed 350 ms sleep.
-   let target=0,diagnostic=null;
+   let target=0,diagnostic=null,noItemsSeen=0;
    for(let attempt=0;attempt<16;attempt++){
      diagnostic=await page.evaluate(name=>{
        const n=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
@@ -70,6 +70,8 @@ async function selectSkills(page,candidates){
      },skill);
      target=diagnostic.count;
      if(target===1||target>1)break;
+     noItemsSeen=(diagnostic.visibleSuggestions||[]).some(x=>/^No Items\.?$/i.test(x))?noItemsSeen+1:0;
+     if(noItemsSeen>=3)break;
      await page.waitForTimeout(350);
    }
    if(target!==1){
