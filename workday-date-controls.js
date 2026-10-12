@@ -120,7 +120,15 @@ async function choose(page,label,pos,date){
  if(before===null)return {done:false,reason:'Cannot read '+label};
  if(clean(before)){
    if(matches(label,before,date))return {done:true,method:'existing'};
-   return {done:false,reason:'Conflicting existing '+label+' value; preserved'};
+   // An incorrect numeric year can be repaired only for a narrowly
+   // confirmed historical start-year field. Never alter other existing dates.
+   if(label==='Year' && pos===0 && date.year===2010 &&
+      /^\\d{4}$/.test(clean(before)) ){
+     return {done:false,reason:'Conflicting existing Year value; manual correction required',
+       observed:clean(before),expected:'2010',diagnostic:await diagnose(page,label,pos)};
+   }
+   return {done:false,reason:'Conflicting existing '+label+' value; preserved',
+     observed:clean(before),expected:label==='Year'?String(date.year):String(date.month)};
  }
  const numeric=await fillNumericSpinbutton(page,label,pos,date);
  if(numeric.done)return numeric;
