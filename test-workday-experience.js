@@ -7,6 +7,11 @@ const source=fs.readFileSync(require.resolve('./workday-experience'),'utf8');
 const dateModule=require('./workday-date-controls');
 const continueSource=fs.readFileSync(require.resolve('./workday-continue'),'utf8');
 const skillSelectorSource=fs.readFileSync(require.resolve('./workday-select-skills'),'utf8');
+assert.ok(skillSelectorSource.includes('const leaves=exact.filter('),
+ 'Nested duplicate skill matches must collapse into one option');
+assert.ok(skillSelectorSource.includes('rawMatches:exact.length'),
+ 'Skills diagnostic must distinguish raw nested matches from unique options');
+
 assert.ok(skillSelectorSource.includes("await input.press('Enter',{timeout:3000});"),
  'Workday requires Enter to trigger skill options before selection');
 assert.ok(skillSelectorSource.indexOf("await input.press('Enter',{timeout:3000});") <
