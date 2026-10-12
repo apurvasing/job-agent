@@ -82,9 +82,25 @@ async function fillNumericSpinbutton(page,label,pos,date){
      String(e.message||e).split('\n')[0].slice(0,130),attrs};
  }
  let value=await field.inputValue().catch(()=>'');
+ if(!matches(label,value,date) && label==='Year'){
+   // Workday sometimes rejects Playwright fill() on older years while a
+   // user-style key entry still commits. Try once, never overwrite a
+   // conflicting nonempty value and never guess a different year.
+   if(clean(value))
+     return {done:false,reason:'Conflicting year after numeric fill; preserved',attrs,observed:value};
+   try{
+     await field.click({timeout:3000});
+     await field.press('ControlOrMeta+A',{timeout:3000});
+     await field.press('Backspace',{timeout:3000});
+     await field.pressSequentially(numeric,{delay:95,timeout:4000});
+     value=await field.inputValue().catch(()=>'');
+   }catch(e){
+     return {done:false,reason:'Year keyboard fallback failed: '+String(e.message).split('\\n')[0].slice(0,100),attrs};
+   }
+ }
  if(!matches(label,value,date))
-   return {done:false,reason:'Numeric '+label+' not retained after fill',
-     attrs,retained:!!clean(value)};
+   return {done:false,reason:'Numeric '+label+' not retained after fill or keyboard fallback',
+     attrs,observed:value};
  // Keep Month populated until Year is entered. Some Workday
  // implementations validate the month/year pair together on blur.
  if(label==='Year'){
