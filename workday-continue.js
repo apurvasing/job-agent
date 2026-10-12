@@ -152,23 +152,29 @@ async function findIndiaOption(page){
 }
 async function verifyPhone(page){
   return page.evaluate(()=>{
-    const e=document.querySelector('input[data-jobagent-phone-search="1"]');
-    if(!e)return {verified:false,reason:'Phone control disappeared'};
-    const vis=x=>!!x.getClientRects().length;
-    let p=e.parentElement;
-    for(let i=0;i<7&&p;i++,p=p.parentElement){
-      const str=String(p.innerText||'').replace(/\s+/g,' ').trim();
-      if(!/country phone code/i.test(str)||str.length>450)continue;
-      const buttons=[...p.querySelectorAll('button,[role="button"]')].filter(vis);
-      const selected=buttons.some(b=>/\bindia\b/i.test(b.innerText||'')&&/\+?\s*91\b/.test(b.innerText||''));
-      if(selected)return {verified:true,method:'selected India +91 button'};
-      if(/\bindia\b/i.test(e.value)&&/\+?\s*91\b/.test(e.value))
-        return {verified:true,method:'verified India +91 form control'};
-      const actual=[...p.querySelectorAll('[aria-selected="true"],[data-automation-id*="selected"]')]
-        .filter(vis).some(n=>/\bindia\b/i.test(n.innerText||'')&&/\+?\s*91\b/.test(n.innerText||''));
-      if(actual)return {verified:true,method:'selected India +91 option'};
+    const vis=e=>!!e.getClientRects().length;
+    const norm=t=>String(t||'').replace(/\s+/g,' ').trim();
+    const anchors=[...document.querySelectorAll('input[data-jobagent-phone-search="1"],label,[role="group"]')]
+      .filter(vis).filter(e=>e.matches('input[data-jobagent-phone-search="1"]') ||
+        /^country phone code\s*\*?$/i.test(norm(e.innerText||'')));
+    for(const anchor of anchors){
+      let p=anchor.parentElement;
+      for(let i=0;i<7&&p;i++,p=p.parentElement){
+        const str=norm(p.innerText||'');
+        if(!/country phone code/i.test(str)||str.length>450)continue;
+        const buttons=[...p.querySelectorAll('button,[role="button"]')].filter(vis);
+        const chosen=buttons.some(b=>/\+\s*91\b/.test(norm(b.innerText||'')));
+        if(chosen)return {verified:true,method:'selected +91 in phone code control'};
+        const fields=[...p.querySelectorAll('input')].filter(vis);
+        if(fields.some(e=>/\+\s*91\b/.test(String(e.value||'')) &&
+           (!e.placeholder||!/search/i.test(e.placeholder))))
+          return {verified:true,method:'bound +91 in phone code field'};
+        const selected=[...p.querySelectorAll('[aria-selected="true"],[data-automation-id*="selected"]')]
+          .filter(vis).some(e=>/\+\s*91\b/.test(norm(e.innerText||'')));
+        if(selected)return {verified:true,method:'selected +91 value in phone code field'};
+      }
     }
-    return {verified:false,reason:'Unable to verify selection of India (+91) in phone code field'};
+    return {verified:false,reason:'Unable to verify +91 in selected phone-code control'};
   });
 }
 async function handlePhoneCode(page,before){
@@ -190,8 +196,20 @@ async function handlePhoneCode(page,before){
   }else{
     await input.click({timeout:4000});
   }
-  if(await input.isVisible().catch(()=>false)&&!await input.isDisabled()&&!marked.readonly){
-    await input.fill('India',{timeout:4000});
+  // The Workday widget may re-render its search input after opening.
+  if(await input.count()!==1){
+    await markPhone(page).catch(()=>null);
+  }
+  let search=page.locator('input[data-jobagent-phone-search="1"]');
+  if(await search.count()!==1 || !await search.isVisible().catch(()=>false)){
+    const matching=page.locator('input[placeholder="Search"]');
+    if(await matching.count()===1 && await matching.isVisible().catch(()=>false))
+      search=matching;
+  }
+  if(await search.count()===1 && await search.isVisible().catch(()=>false) &&
+     !await search.isDisabled() &&
+     await search.getAttribute('readonly')===null){
+    await search.fill('India',{timeout:4000});
   }
   await page.waitForTimeout(600);
   const found=await findIndiaOption(page);
