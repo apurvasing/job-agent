@@ -103,31 +103,43 @@ async function fetchWorkdayRecord(page,ctx){
   const jobSuffix=u.pathname.split('/job/')[1]||'';
   if(!jobSuffix||!/_JR4941$/i.test(jobSuffix))
     stop('Workday API lookup blocked for unverified job suffix.');
-  const endpoint=u.origin+'/wday/cxs/google/'+CONFIG.board+'/job/'+jobSuffix;
-  let response;
-  try{
-    response=await ctx.request.get(endpoint,{timeout:17000,failOnStatusCode:false,maxRedirects:3});
-  }catch(e){
-    return {status:'NETWORK_ERROR',httpStatus:null,jobReqId:'',title:'',
-      description:'',error:String(e.message||e).slice(0,170)};
+  // Workday sometimes uses both location-prefixed and short job paths.
+  const variants=[jobSuffix,jobSuffix.replace(/^IN-BLR-BCPV\//i,'')];
+  const errors=[];
+  for(const suffix of [...new Set(variants)]){
+    if(!/_JR4941$/i.test(suffix))continue;
+    const endpoint=u.origin+'/wday/cxs/google/'+CONFIG.board+'/job/'+suffix;
+    let response;
+    try{
+      response=await ctx.request.get(endpoint,{timeout:17000,failOnStatusCode:false,maxRedirects:3});
+    }catch(e){
+      errors.push({status:'NETWORK_ERROR',httpStatus:null});
+      continue;
+    }
+    const redirected=new URL(response.url());
+    if(redirected.origin!==u.origin){
+      errors.push({status:'UNEXPECTED_REDIRECT',httpStatus:response.status()});
+      continue;
+    }
+    const httpStatus=response.status();
+    if(!response.ok()){
+      errors.push({status:'UNAVAILABLE',httpStatus});
+      continue;
+    }
+    let body;
+    try{body=await response.json();}catch{
+      errors.push({status:'NOT_JSON',httpStatus});
+      continue;
+    }
+    const data=body?.jobPostingInfo||body?.jobPosting||{};
+    const jobReqId=String(data.jobReqId||body?.jobReqId||'').trim();
+    const title=String(data.title||body?.title||'').trim();
+    const description=String(data.jobDescription||body?.jobDescription||'').trim();
+    return {status:'RECORD_FOUND',httpStatus,jobReqId,title,description,
+      canApply:data.canApply??body?.canApply??null,attempts:errors.length+1};
   }
-  const redirected=new URL(response.url());
-  if(redirected.origin!==u.origin)
-    return {status:'UNEXPECTED_REDIRECT',httpStatus:response.status(),
-      jobReqId:'',title:'',description:''};
-  const httpStatus=response.status();
-  if(!response.ok())
-    return {status:'UNAVAILABLE',httpStatus,jobReqId:'',title:'',description:''};
-  let body;
-  try{body=await response.json();}catch{
-    return {status:'NOT_JSON',httpStatus,jobReqId:'',title:'',description:''};
-  }
-  const data=body?.jobPostingInfo||body?.jobPosting||{};
-  const jobReqId=String(data.jobReqId||body?.jobReqId||'').trim();
-  const title=String(data.title||body?.title||'').trim();
-  const description=String(data.jobDescription||body?.jobDescription||'').trim();
-  return {status:'RECORD_FOUND',httpStatus,jobReqId,title,description,
-    canApply:data.canApply??body?.canApply??null};
+  const last=errors.at(-1)||{status:'NO_ENDPOINT',httpStatus:null};
+  return {...last,jobReqId:'',title:'',description:'',attempts:errors.length};
 }
 async function confirmedWorkdayRecord(page,ctx){
   const observed=await inspect(page);
@@ -157,6 +169,7 @@ async function verifyWorkdayRole(page,ctx){
     configuredTarget:CONFIG.title,
     workdayApiStatus:r.backend.status,
     workdayApiHttpStatus:r.backend.httpStatus,
+    apiEndpointsTried:r.backend.attempts,
     workdayApiRequisition:r.backend.jobReqId,
     workdayApiTitle:r.backend.title,
     workdayJobDescriptionCharacters:r.backend.description.length,
