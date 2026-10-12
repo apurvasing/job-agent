@@ -99,7 +99,7 @@ function identityMatch(card,record){
       ?['sr product owner tech product manager','sr product manager tech product manager',
         'senior product manager']
       :rule.cvCompany==='bare anatomy onesto labs'
-        ?['sr tech growth product manager','product manager']
+        ?['sr tech growth product manager','sr tech growth product manager start up fmcg','product manager']
         :['jr developer software engineer start up saas','jr developer software engineer','software engineer'];
    return allowed.includes(norm(card.title));
  }
