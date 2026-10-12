@@ -74,6 +74,7 @@ async function inspectWorkCards(page){
 // Explicit user-confirmed role titles override older Workday display names.
 // Company aliases identify the record but NEVER justify retaining a wrong title.
 const STRICT_TITLES=[
+ {cvCompany:'junglee games',workdayCompanies:['junglee games'],title:'Senior Product Manager'},
  {cvCompany:'amadeus',workdayCompanies:['amadeus'],title:'Product Manager'},
  {cvCompany:'spicejet airlines spicetech',workdayCompanies:['spicejet','spicejet airlines spicetech'],title:'Senior Product Manager'},
  {cvCompany:'bare anatomy onesto labs',workdayCompanies:['bare anatomy','bare anatomy onesto labs'],title:'Product Manager'},
@@ -89,7 +90,9 @@ function identityMatch(card,record){
    return true;
  const rule=STRICT_TITLES.find(x=>norm(record.company)===x.cvCompany);
  if(rule && rule.workdayCompanies.includes(norm(card.company))){
-   const allowed=rule.cvCompany==='amadeus'
+   const allowed=rule.cvCompany==='junglee games'
+    ?['senior product manager gaming ai salesforce and saas','senior product manager']
+    :rule.cvCompany==='amadeus'
     ?['product owner tech transaction','product manager tech transaction outpayce',
       'product manager','product owner']
     :rule.cvCompany==='spicejet airlines spicetech'
