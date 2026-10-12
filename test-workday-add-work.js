@@ -25,6 +25,13 @@ const card=(i,{blank=false,partial=false}={})=>{
 };
 const one=card(0);
 assert.equal(cardRecordIndex(one,records),0);
+assert.equal(cardRecordIndex({index:1,company:'Amadeus',title:'Product Owner (Tech & Transaction)'},[
+  records[0],{...records[1],title:'Product Manager (Tech & Transaction), Outpayce'},records[2]]),1,
+  'Previously entered Amadeus Product Owner title must map to the audited Outpayce record');
+assert.throws(()=>cardRecordIndex({index:1,company:'Other Company',title:'Product Owner (Tech & Transaction)'},[
+  records[0],{...records[1],title:'Product Manager (Tech & Transaction), Outpayce'},records[2]]),
+  /cannot be uniquely matched/,
+  'Alias must never match an unrelated company');
 assert.equal(cardRecordIndex({...card(1),title:'Product-Owner'},[
   records[0],{...records[1],title:'Product Owner'},records[2]]),1,
   'Punctuation-only title differences should not create duplicate jobs');
