@@ -15,6 +15,10 @@ assert.ok(dateSource.includes("label==='Year'"),'Only year receives keyboard ret
 assert.ok(dateSource.includes('pressSequentially(numeric'), 'Older Workday years use one keyboard-entry fallback');
 assert.ok(dateSource.includes("allowPandoraStartYearRepair && label==='Year' && pos===0"),
  'Only explicitly verified Pandora start year may be corrected');
+assert.ok(dateSource.includes(String.raw`/^\\d{4}$/`),
+ 'Pandora conflicting four-digit year must use a valid digit regex');
+assert.ok(!dateSource.includes(String.raw`/^\\\\d{4}$/`),
+ 'Double-escaped regex would silently skip Pandora repair');
 assert.ok(dateSource.includes("date.year===2010 && date.month===1"),
  'Pandora correction requires January 2010');
 assert.ok(dateSource.includes('Conflicting year after numeric fill; preserved'),
