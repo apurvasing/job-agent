@@ -134,6 +134,24 @@ async function openWorkExperience(page){
   await page.waitForTimeout(350);
   return mapExperience(page);
 }
+async function openEducation(page){
+  const before=await mapExperience(page);
+  // Never create a duplicate while any Education field editor is already open.
+  if(before.fields.some(f=>/^(school|university|institution|degree|field of study|grade|gpa)$/i.test(f.label)))
+    stop('Education editor already open; refusing duplicate Add.');
+  const candidates=before.adds.filter(a=>a.section==='education');
+  if(candidates.length!==1)
+    stop('Education Add is not uniquely identified: '+JSON.stringify({headings:before.sectionHeadings,adds:before.adds}));
+  const trigger=page.locator('[data-jobagent-experience-add="'+candidates[0].index+'"]');
+  if(await trigger.count()!==1||!await trigger.isVisible()||!await trigger.isEnabled())
+    stop('Education Add is not uniquely available.');
+  await trigger.click({timeout:7000});
+  await page.waitForTimeout(350);
+  const after=await mapExperience(page);
+  console.log('EDUCATION EDITOR OPENED:',JSON.stringify(after));
+  console.log('Education answers must be verified against audited CV; nothing submitted.');
+  return after;
+}
 async function uploadAuditedCV(page,manifest){
   const existing=await mapExperience(page);
   const fileSlots=existing.files;
@@ -144,9 +162,15 @@ async function uploadAuditedCV(page,manifest){
   let choices=fileSlots.filter(x=>x.associated&&!x.multiple);
   // If there is just one file input on My Experience and no explicit
   // contextual label, still require manual review rather than guessing.
-  if(choices.length!==1)
-    stop('Audited resume upload field not uniquely identified: '+
+  if(choices.length!==1){
+    // A single PDF-compatible file input on this verified My Experience page
+    // can be used if no competing file input exists. Multiple inputs always stop.
+    if(fileSlots.length===1&&!fileSlots[0].multiple &&
+       (!fileSlots[0].accept||/pdf|application\\/pdf/i.test(fileSlots[0].accept)))
+      choices=[fileSlots[0]];
+    else stop('Audited resume upload field not uniquely identified: '+
       JSON.stringify(fileSlots)+'. No file uploaded.');
+  }
   const pdf=manifest.cvPath;
   if(!pdf||!fs.existsSync(pdf)||fs.statSync(pdf).size<1000||!/^Apurva_Singh_CV\.pdf$/i.test(basename(pdf)))
     stop('Audited PDF is missing or invalid; upload blocked.');
@@ -170,12 +194,12 @@ async function uploadAuditedCV(page,manifest){
   return {status:'attachment-visible'};
 }
 async function experience(page,deps,argv=[]){
-  const allowed=new Set(['--open-work','--upload-cv','--fill-work','--add-next-work','--add-all-work']);
+  const allowed=new Set(['--open-work','--open-education','--upload-cv','--fill-work','--add-next-work','--add-all-work']);
   if(argv.some(a=>!allowed.has(a)&&!/^--work-index=\d+$/.test(a)))
     stop('Usage: --experience [--open-work] [--upload-cv] [--fill-work] [--work-index=N] [--add-next-work] [--add-all-work]');
   if(argv.some(a=>/^--work-index=/.test(a))&&!argv.includes('--fill-work'))
     stop('--work-index is permitted only with --fill-work.');
-  const actions=['--open-work','--upload-cv','--fill-work','--add-next-work','--add-all-work']
+  const actions=['--open-work','--open-education','--upload-cv','--fill-work','--add-next-work','--add-all-work']
     .filter(x=>argv.includes(x));
   if(actions.length>1)
     stop('Choose only ONE My Experience action per command.');
@@ -205,6 +229,7 @@ async function experience(page,deps,argv=[]){
     await uploadAuditedCV(page,manifest);
     result=await mapExperience(page);
   }
+  if(argv.includes('--open-education'))return openEducation(page);
   if(argv.includes('--open-work')){
     // Open only after successfully rechecking the active stage.
     await checkStage(page,deps);
@@ -217,4 +242,4 @@ async function experience(page,deps,argv=[]){
   console.log('STOPPED BEFORE SAVE AND CONTINUE OR FINAL SUBMISSION.');
   return result;
 }
-module.exports={experience,mapExperience,checkStage,SECTION_TITLES};
+module.exports={experience,mapExperience,checkStage,SECTION_TITLES,openEducation};
