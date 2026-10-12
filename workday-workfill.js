@@ -182,13 +182,18 @@ async function fillOpenWork(page,deps,argv=[]){
   // Verify no conflicting employer or title before any writes.
   for(const [label,expected] of [['Job Title',desiredTitle],['Company',record.company]]){
     const current=await page.locator(key(label)).inputValue();
-    if(normalize(current)&&normalize(current)!==normalize(expected))
+    const verifiedPandoraLegalName=pandora&&label==='Company'&&
+      normalize(current)==='Pandora IT Solutions Pvt Ltd'&&
+      normalize(expected)==='Pandora IT Solutions';
+    if(normalize(current)&&normalize(current)!==normalize(expected)&&!verifiedPandoraLegalName)
       fail('A different '+label+' already exists in open form; no employer overwritten.');
   }
   console.log('AUDITED RECORD:',i+1,'of',record.total,'|',record.company,'|',record.title,
     '|',record.dateSource);
   await fillOne(page,'Job Title',desiredTitle);
-  await fillOne(page,'Company',record.company);
+  if(pandora && normalize(await page.locator(key('Company')).inputValue())==='Pandora IT Solutions Pvt Ltd')
+    console.log('WORK HISTORY PRESERVED: verified Pandora legal company name');
+  else await fillOne(page,'Company',record.company);
   if(record.description)await fillOne(page,'Role Description',record.description);
   if(!record.dates){
     console.log('DATES NEED REVIEW: dates cannot be parsed exactly from master CV; not guessed.');
