@@ -500,7 +500,7 @@ async function fill(page){
 if(require.main===module) (async()=>{
   const mode=process.argv[2]||'--inspect';
   if(!['--inspect','--verify-job','--prepare','--repair-cv','--fill','--continue','--experience'].includes(mode))
-    stop('Usage: node workday-agent.js --inspect | --verify-job | --prepare | --repair-cv | --fill | --continue | --experience [--open-work] [--upload-cv]');
+    stop('Usage: node workday-agent.js --inspect | --verify-job | --prepare | --repair-cv | --fill | --continue | --experience [--fill-work | --add-next-work | --add-all-work | --upload-cv | --open-work]');
   await connect(async(page,ctx)=>{
     console.log('\n=== WORKDAY '+CONFIG.req+': '+mode+' ===');
     console.log('PAGE:',new URL(page.url()).origin+new URL(page.url()).pathname);
