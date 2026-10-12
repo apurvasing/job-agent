@@ -3,6 +3,7 @@
 // account creation, or final submission. Explicit human answer required
 // for past Alphabet employment; never infer it from a CV.
 const readline=require('node:readline');
+const {fillDiscoveredRequired,locate,phoneTypeArg}=require('./workday-fields');
 
 const normalize=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 function fail(message){throw new Error(message);}
@@ -278,12 +279,12 @@ async function advanceMyInformation(page,deps,argv=[]){
     fail('Unique enabled Save and Continue button not found. No edits.');
   if((before.buttons||[]).some(b=>/^submit(?: application)?$/i.test(b)))
     fail('Final Submit visible; refuses automatic navigation.');
+  // Resolve the two requirements Workday itself reported after Save and Continue.
+  // Country Phone Code is a search field, not evidence that a choice is missing.
   await handleAlphabet(page,before,argv);
-  try{
-    await handlePhoneCode(page,before);
-  }catch(e){
-    console.log('PHONE CODE FIELD STATE:',JSON.stringify(await phoneWidget(page).catch(
-      err=>({ready:false,error:String(err.message||err).slice(0,160)}))));
+  try {
+    await fillDiscoveredRequired(page,argv);
+  } catch(e) {
     console.log('WORKDAY VALIDATION ERRORS:',JSON.stringify(
       await phoneErrors(page).catch(()=>[])));
     throw e;
@@ -300,8 +301,14 @@ async function advanceMyInformation(page,deps,argv=[]){
   const pending=(after.requiredPending||[]).filter(x=>
     !/^country phone code\s*\*?$/i.test(x));
   if(pending.length)fail('Other required fields remain: '+pending.join(', '));
-  if(!(await verifyPhone(page)).verified)
-    fail('Phone code could not be reverified before Save and Continue.');
+  const sourceField=await locate(page,'source'),typeField=await locate(page,'phoneType');
+  const expectedType=phoneTypeArg(argv);
+  const validType=expectedType==='mobile'
+    ? /^(mobile|mobile phone|cell phone|cellular)$/i.test(typeField.selection||'')
+    : normalize(typeField.selection||'')===expectedType;
+  if(!sourceField.ready||normalize(sourceField.selection)!=='linkedin'||
+     !typeField.ready||!validType)
+    fail('Required Workday dropdown selections were not retained. No navigation.');
   const button=page.getByRole('button',{name:/^save and continue$/i});
   if(await button.count()!==1||!await button.isVisible()||!await button.isEnabled())
     fail('Save and Continue button changed; no navigation.');
