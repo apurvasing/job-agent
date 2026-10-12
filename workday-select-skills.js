@@ -4,7 +4,7 @@ const norm=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 async function locateSkillsInput(page){
  const result=await page.evaluate(()=>{
   const visible=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
-  const trim=v=>String(v||'').replace(/\\s+/g,' ').trim();
+  const trim=v=>String(v||'').replace(/\s+/g,' ').trim();
   const matchesLabel=e=>{
    const texts=[e.getAttribute('placeholder'),e.getAttribute('aria-label'),
     ...[...(e.labels||[])].map(l=>l.innerText)];
@@ -13,7 +13,7 @@ async function locateSkillsInput(page){
     if(labs.length===1 && p.querySelectorAll('input,textarea').length===1)
       texts.push(labs[0].innerText);
   }
-   return texts.some(t=>/^type to add skills\\s*\\*?$/i.test(trim(t)));
+   return texts.some(t=>/^type to add skills\s*\*?$/i.test(trim(t)));
   };
   document.querySelectorAll('[data-jobagent-skills-input]').forEach(e=>e.removeAttribute('data-jobagent-skills-input'));
   const items=[...document.querySelectorAll('input:not([type="hidden"]),textarea')].filter(visible);
