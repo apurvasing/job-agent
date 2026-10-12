@@ -127,7 +127,7 @@ async function phoneWidget(page){
          !isPhoneLabel(p.getAttribute('aria-label')||''))continue;
       const allButtons=[...p.querySelectorAll('button,[role="button"]')].filter(visible);
       const dropdowns=allButtons.filter(b=>
-        /^(select one|india(?:\s*\(\s*\+?91\s*\))?|\+?\s*91)$/i.test(
+        /^(select one|india\s*\(\s*\+?91\s*\)|\+?\s*91)$/i.test(
           n(b.innerText||b.getAttribute('aria-label')||'')) ||
         /phone.*code/i.test(b.getAttribute('aria-label')||''));
       // Parent container spanning the full form is NOT acceptable.
