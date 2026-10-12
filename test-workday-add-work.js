@@ -1,0 +1,58 @@
+'use strict';
+// Offline job-card decision tests. No browser access and no user source files.
+const assert=require('node:assert/strict');
+const {analyzeCards,cardComplete,cardRecordIndex}=require('./workday-add-work');
+const makeRecord=(company,title,start,end=null)=>({
+ company,title,dates:{current:!end,start:{month:start[0],year:start[1]},
+  end:end?{month:end[0],year:end[1]}:null}
+});
+const records=[
+ makeRecord('Junglee Games','Senior Product Manager',[11,2021]),
+ makeRecord('Amadeus','Product Owner',[9,2021],[11,2021]),
+ makeRecord('SpiceJet','Senior Product Owner',[4,2020],[9,2021]),
+];
+const card=(i,{blank=false,partial=false}={})=>{
+ const rec=records[i];
+ return {
+  index:i,company:blank?'':rec.company,title:blank?'':rec.title,
+  roleDescriptionFilled:!blank&&!partial,
+  current:blank?false:rec.dates.current,
+  months:blank?['','']:partial?['','']:[String(rec.dates.start.month),
+   rec.dates.end?String(rec.dates.end.month):''],
+  years:blank?['','']:partial?['','']:[String(rec.dates.start.year),
+   rec.dates.end?String(rec.dates.end.year):'']
+ };
+};
+const one=card(0);
+assert.equal(cardRecordIndex(one,records),0);
+assert.equal(cardComplete(one,records[0]),true);
+assert.equal(cardComplete(card(1),records[1]),true);
+assert.equal(analyzeCards([one],records).nextIndex,1);
+assert.equal(analyzeCards([one,card(1,{blank:true})],records).nextIndex,1);
+assert.equal(analyzeCards([one,card(1,{blank:true})],records).blank.index,1);
+const incomplete=analyzeCards([one,card(1,{partial:true})],records);
+assert.equal(incomplete.resume,true);
+assert.equal(incomplete.nextIndex,1);
+assert.equal(incomplete.target.index,1);
+assert.equal(analyzeCards([card(1)],records).nextIndex,2);
+assert.equal(analyzeCards([card(2)],records).allDone,true);
+assert.throws(()=>analyzeCards([one,one],records),/duplicate risk/);
+assert.throws(()=>analyzeCards([one,{...one,company:'Unknown Employer'}],records),
+ /cannot be uniquely matched/);
+assert.throws(()=>analyzeCards([one,card(1,{blank:true}),card(2,{blank:true})],records),
+ /Multiple blank/);
+assert.throws(()=>analyzeCards([one,card(1,{partial:true}),card(2,{blank:true})],records),
+ /Incomplete matched/);
+assert.throws(()=>analyzeCards([],records),/No open Work Experience/);
+const fs=require('node:fs');
+const moduleText=fs.readFileSync(require.resolve('./workday-add-work'),'utf8');
+const experience=fs.readFileSync(require.resolve('./workday-experience'),'utf8');
+const workfill=fs.readFileSync(require.resolve('./workday-workfill'),'utf8');
+assert.ok(moduleText.includes("locateAddAnother(page)"));
+assert.ok(moduleText.includes("btn.length!==1"));
+assert.ok(moduleText.includes("tagBlank(page,candidates[0].index)"));
+assert.ok(moduleText.includes("'--scoped'"));
+assert.ok(experience.includes("argv.includes('--add-all-work')"));
+assert.ok(workfill.includes("document.querySelector('[data-jobagent-work-entry-target"));
+assert.ok(!moduleText.includes("getByRole('button',{name:/^submit"));
+console.log('PASS: Next-work, full-batch, resume, no-duplicate, scoped form and no-submit guards.');
