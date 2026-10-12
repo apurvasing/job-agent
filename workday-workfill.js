@@ -160,15 +160,34 @@ async function fillOpenWork(page,deps,argv=[]){
   if(form['Job Title'].count!==1||form.Company.count!==1||
      form['Role Description'].count!==1||form['I currently work here'].count!==1)
     fail('Existing Work Experience form is not uniquely recognized. '+JSON.stringify(form));
+  // Use the user-confirmed, simplified title for Pandora, but recognize
+  // its previously entered long title when resuming the SAME audited record.
+  const pandora=i===5 && normalize(record.company)==='Pandora IT Solutions';
+  const desiredTitle=pandora?'Software Engineer':record.title;
+  if(pandora){
+    const title=page.locator(key('Job Title'));
+    const old=await title.inputValue();
+    const accepted=['Software Engineer','Jr. Developer Software Engineer',
+      'Jr. Developer Software Engineer - (Start-UP) | SaaS'];
+    if(!accepted.some(x=>normalize(x)===normalize(old)))
+      fail('Unexpected Pandora title; refusing to overwrite: '+old);
+    if(normalize(old)!==normalize(desiredTitle)){
+      await title.fill(desiredTitle,{timeout:5500});
+      await title.blur();
+      await mapWorkForm(page,scoped);
+      if(normalize(await page.locator(key('Job Title')).inputValue())!==normalize(desiredTitle))
+        fail('Pandora standardized title not retained');
+    }
+  }
   // Verify no conflicting employer or title before any writes.
-  for(const [label,expected] of [['Job Title',record.title],['Company',record.company]]){
+  for(const [label,expected] of [['Job Title',desiredTitle],['Company',record.company]]){
     const current=await page.locator(key(label)).inputValue();
     if(normalize(current)&&normalize(current)!==normalize(expected))
       fail('A different '+label+' already exists in open form; no employer overwritten.');
   }
   console.log('AUDITED RECORD:',i+1,'of',record.total,'|',record.company,'|',record.title,
     '|',record.dateSource);
-  await fillOne(page,'Job Title',record.title);
+  await fillOne(page,'Job Title',desiredTitle);
   await fillOne(page,'Company',record.company);
   if(record.description)await fillOne(page,'Role Description',record.description);
   if(!record.dates){
