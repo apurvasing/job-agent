@@ -84,9 +84,49 @@ async function inspect(page){
       .filter(visible).slice(0,70)
       .map(e=>(e.innerText||e.getAttribute('aria-label')||'').trim().replace(/\s+/g,' ').slice(0,95))
       .filter(Boolean);
+    // Workday's Yes/No controls are often in custom fieldsets. Emit the
+    // question text, never the candidate's answers or unrelated form values.
+    const scrub=t=>String(t||'')
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[email]')
+      .replace(/\+?\d[\d\s\-()]{8,}\d/g,'[phone]')
+      .replace(/\s+/g,' ').trim();
+    const radioGroups=[];
+    const radios=[...document.querySelectorAll('input[type="radio"]')].filter(visible);
+    const seenRadio=new Set();
+    for(const radio of radios){
+      let group=radio.closest('fieldset,[role="radiogroup"]');
+      if(!group){
+        let p=radio.parentElement;
+        for(let depth=0;depth<7&&p;depth++,p=p.parentElement){
+          const found=[...p.querySelectorAll('input[type="radio"]')].filter(visible);
+          if(found.length===2 && (p.innerText||'').length<650){
+            group=p;break;
+          }
+        }
+      }
+      if(!group || seenRadio.has(group))continue;
+      seenRadio.add(group);
+      const rs=[...group.querySelectorAll('input[type="radio"]')].filter(visible);
+      if(rs.length<2||rs.length>8)continue;
+      let q=group.querySelector('legend,[data-automation-id="formFieldLabel"]');
+      let question=(q?.innerText||'').trim();
+      if(!question && group.getAttribute('aria-labelledby')){
+        question=(document.getElementById(group.getAttribute('aria-labelledby'))?.innerText||'').trim();
+      }
+      if(!question){
+        const bits=(group.innerText||'').split('\n').map(t=>t.trim()).filter(Boolean);
+        const candidates=bits.filter(t=>!/^(yes|no|select one|required|optional|\*)$/i.test(t));
+        question=candidates.find(t=>t.length>=12&&t.length<=300)||'';
+      }
+      radioGroups.push({question:scrub(question).slice(0,280)||'(label not identified)',
+        options:rs.map(x=>label(x).slice(0,45)),
+        answered:rs.some(x=>x.checked)});
+    }
+    const requiredPending=fields.filter(x=>x.required&&!x.filled)
+      .map(x=>x.label||x.placeholder||x.automationId).filter(Boolean).slice(0,24);
     const body=document.body.innerText||'';
     const activeRole=headings.find(h=>/^product manager\s*[-–]/i.test(h))||'';
-    return {headings,activeRole,buttons,fields,
+    return {headings,activeRole,buttons,fields,radioGroups,requiredPending,
       closed:/job is no longer available|posting has expired|no longer accepting applications|position has been filled|job is closed/i.test(body),
       password:fields.some(f=>f.type==='password'),
       security:fields.some(f=>/otp|verification code|captcha|one.time password/i.test(f.label)),
@@ -464,10 +504,18 @@ if(require.main===module) (async()=>{
     console.log('PAGE:',new URL(page.url()).origin+new URL(page.url()).pathname);
     if(mode==='--inspect'){
       const state=await inspect(page);
-      if(state.activeRole && norm(state.activeRole)!==norm(CONFIG.title))
-        console.log('WARNING: VISIBLE ROLE DIFFERS FROM URL/CV TARGET:',state.activeRole,
-          '| configured:',CONFIG.title,
-          '| Do not run --prepare or --fill until the requisition/title is verified.');
+      let verifiedPrepared=null;
+      try{verifiedPrepared=prepared();}catch{ /* no prepared CV or audit failed */ }
+      if(verifiedPrepared&&state.activeRole&&
+         norm(state.activeRole)===norm(verifiedPrepared.roleTitle))
+        console.log('CV TARGET VERIFIED:',verifiedPrepared.roleTitle,
+          '| requisition:',CONFIG.req,'| audited CV available');
+      else if(state.activeRole && norm(state.activeRole)!==norm(CONFIG.title))
+        console.log('WARNING: Visible Workday role differs from original URL title:',
+          state.activeRole,'| original:',CONFIG.title,
+          '| Run --verify-job or --prepare before filling.');
+      if(state.radioGroups?.length)
+        console.log('QUESTIONS FOUND:',JSON.stringify(state.radioGroups));
       console.log('READ-ONLY WORKDAY FIELD DIAGNOSTIC (no values):');
       console.log(JSON.stringify(state,null,2));
       console.log('NO AI CALLS, FORM CHANGES OR SUBMISSION.');
