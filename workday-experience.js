@@ -153,6 +153,17 @@ async function openEducation(page){
   return after;
 }
 async function uploadAuditedCV(page,manifest){
+  // File inputs may clear after upload while the Workday attachment remains
+  // visible in the page. Check the actual uploaded filename before reattaching.
+  const alreadyShown=await page.evaluate(()=>{
+    const name='Apurva_Singh_CV.pdf';
+    const text=document.body.innerText||'';
+    return text.includes(name);
+  });
+  if(alreadyShown){
+    console.log('AUDITED CV ALREADY LISTED; skipping duplicate upload.');
+    return {status:'already-listed-no-duplicate'};
+  }
   const existing=await mapExperience(page);
   const fileSlots=existing.files;
   if(fileSlots.some(x=>x.attachedFileCount>0)){
@@ -253,9 +264,13 @@ async function experience(page,deps,argv=[]){
       const suggested=await require('./workday-ai-skills').suggest();
       console.log('SKILLS READY FOR FORM MATCHING:',suggested.length,
         '| only CV-supported candidates; no unverified skill entered.');
-      if(!skills.fields.length&&!skills.adds.length)
-        unresolved.push({section:'Skills',reason:'No uniquely mapped skills input or Add control on current page'});
-      else unresolved.push({section:'Skills',reason:'Skills UI identified; automated option selection not yet verified for this Workday tenant',candidateCount:suggested.length});
+      if(!skills.fields.some(x=>/^Type to Add Skills$/i.test(x.label)))
+        unresolved.push({section:'Skills',reason:'No uniquely mapped Type to Add Skills input'});
+      else{
+        const selected=await require('./workday-select-skills').selectSkills(page,suggested);
+        if(selected.unresolved.length)
+          unresolved.push({section:'Skills',reason:'Some skills could not be uniquely added and verified',details:selected.unresolved});
+      }
     }catch(e){unresolved.push({section:'Skills',reason:String(e.message||e)});}
     console.log('WORKDAY SETUP:',JSON.stringify({work,resume,education:educationStatus,unresolved,navigationAllowed:false,submitted:false}));
     console.log('STOPPED BEFORE SAVE AND CONTINUE OR FINAL SUBMISSION.');
