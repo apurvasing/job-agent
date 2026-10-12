@@ -124,13 +124,32 @@ async function choose(page,label,pos,date,allowPandoraStartYearRepair=false){
    // start date, after the caller has verified the exact employment card.
    if(allowPandoraStartYearRepair && label==='Year' && pos===0 &&
       date.year===2010 && date.month===1 && /^\d{4}$/.test(clean(before))){
-     await field.fill('2010',{timeout:5000});
-     await field.press('Tab',{timeout:3000});
-     const retained=await field.inputValue().catch(()=>'');
-     if(matches('Year',retained,date))
-       return {done:true,method:'verified Pandora 2010 year correction'};
-     return {done:false,reason:'Pandora start year correction not retained',
-       observed:retained,expected:'2010',diagnostic:await diagnose(page,label,pos)};
+     // Workday's React-controlled numeric input can reject fill() on blur.
+     // Try user-style keystrokes once, then inspect the retained value.
+     const attempts=[];
+     for(const method of ['fill','keyboard']){
+       try{
+         if(method==='fill')await field.fill('2010',{timeout:5000});
+         else{
+           await field.click({timeout:3000});
+           await field.press('ControlOrMeta+A',{timeout:3000});
+           await field.press('Backspace',{timeout:3000});
+           await field.pressSequentially('2010',{delay:110,timeout:5000});
+         }
+         const during=await field.inputValue().catch(()=>'');
+         await field.press('Tab',{timeout:3000});
+         await page.waitForTimeout(200);
+         const retained=await field.inputValue().catch(()=>'');
+         attempts.push({method,during,retained});
+         if(matches('Year',retained,date))
+           return {done:true,method:'verified Pandora 2010 '+method+' correction'};
+       }catch(e){
+         attempts.push({method,error:String(e.message||e).split('\\n')[0].slice(0,130)});
+       }
+     }
+     return {done:false,reason:'Pandora start year correction rejected by Workday',
+       observed:await field.inputValue().catch(()=>null),expected:'2010',
+       attempts,diagnostic:await diagnose(page,label,pos)};
    }
    return {done:false,reason:'Conflicting existing '+label+' value; preserved',
      observed:clean(before),expected:label==='Year'?String(date.year):String(date.month)};
@@ -176,7 +195,7 @@ async function chooseMonthYear(page,stage,date,allowPandoraStartYearRepair=false
  const m=await choose(page,'Month',pos,date);
  if(!m.done)return {done:false,reason:'Month: '+m.reason,options:m.options,diagnostic:m.diagnostic};
  const y=await choose(page,'Year',pos,date,allowPandoraStartYearRepair);
- if(!y.done)return {done:false,reason:'Year: '+y.reason,options:y.options,diagnostic:y.diagnostic};
+ if(!y.done)return {done:false,reason:'Year: '+y.reason,options:y.options,diagnostic:y.diagnostic,observed:y.observed,expected:y.expected,attempts:y.attempts};
  const mon=await page.locator(loc('Month',pos)).inputValue().catch(()=>'');
  const yr=await page.locator(loc('Year',pos)).inputValue().catch(()=>'');
  if(!matches('Month',mon,date)||!matches('Year',yr,date))
