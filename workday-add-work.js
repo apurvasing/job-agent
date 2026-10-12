@@ -100,14 +100,16 @@ function analyzeCards(cards,records){
    matchesByIndex.push({index,card:c});
  }
  if(blanks.length>1)fail('Multiple blank work forms; no safe target.');
- const latest=matchesByIndex.sort((a,b)=>b.index-a.index)[0]||null;
+ const sorted=matchesByIndex.sort((a,b)=>a.index-b.index);
+ const latest=sorted.at(-1)||null;
  if(!latest)fail('No existing CV-matched Work Experience entry. Refusing to guess next job.');
- if(!cardComplete(latest.card,records[latest.index])){
+ const incomplete=sorted.find(x=>!cardComplete(x.card,records[x.index]));
+ if(incomplete){
    if(blanks.length)fail('Incomplete matched work entry and a blank entry are both open; review required.');
-   // Resume the SAME incomplete audited record rather than clicking Add
-   // Another again after an earlier partial date/description failure.
-   return {allDone:false,nextIndex:latest.index,lastIndex:latest.index,
-     resume:true,target:latest.card,blank:null};
+   // Resume the SAME incomplete audited record. Do not add a new card
+   // while ANY visible existing entry is incomplete.
+   return {allDone:false,nextIndex:incomplete.index,lastIndex:latest.index,
+     resume:true,target:incomplete.card,blank:null};
  }
  // Older entries may be collapsed, so do NOT require every earlier job to
  // be visible. Still never guess a future role out of sequence.
@@ -155,8 +157,8 @@ async function addNextWork(page,deps){
  const before=await inspectWorkCards(page);
  const plan=analyzeCards(before.cards,records);
  if(plan.allDone){
-   console.log('ALL WORK HISTORY ENTRIES ALREADY PRESENT: '+records.length);
-   return {done:true,count:records.length};
+   console.log('LAST AUDITED WORK RECORD IS ALREADY FILLED. Review all Workday entries.');
+   return {done:true,allDone:true,lastIndex:plan.lastIndex,count:records.length};
  }
  console.log(plan.resume?'RESUMING AUDITED WORK RECORD:':'NEXT AUDITED WORK RECORD:',
    plan.nextIndex+1,'of',records.length,
