@@ -25,6 +25,11 @@ const card=(i,{blank=false,partial=false}={})=>{
 };
 const one=card(0);
 assert.equal(cardRecordIndex(one,records),0);
+assert.equal(cardRecordIndex({index:0,company:'Junglee Games',
+ title:'Senior Product Manager | Gaming, AI, Salesforce and SAAS'},[
+ {...records[0],title:'Senior Product Manager'},records[1],records[2]
+]),0,'Detailed Junglee Games title should match the same audited employment record');
+
 assert.ok(require('node:fs').readFileSync(require.resolve('./workday-add-work'),'utf8')
  .includes("title:'Software Engineer'"),
  'Pandora standard job title must be Software Engineer');
