@@ -1,0 +1,188 @@
+'use strict';
+// Add ONE next CV-backed Workday Work Experience entry at a time.
+// Explicitly permitted only on My Experience. Never uses list indices of
+// unrelated Add buttons, never deletes, overwrites, navigates, or submits.
+const {safeRecord,fillOpenWork}=require('./workday-workfill');
+const {matches}=require('./workday-date-controls');
+const norm=s=>String(s||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim().toLowerCase();
+function fail(m){throw Error(m);}
+function recordList(){
+ const first=safeRecord(0);
+ if(first.total<1||first.total>20)fail('Audited CV has an unexpected employment record count.');
+ return Array.from({length:first.total},(_,i)=>safeRecord(i));
+}
+async function inspectWorkCards(page){
+ return page.evaluate(()=>{
+  const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+  const tidy=t=>String(t||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
+  const label=e=>{
+    const labels=[...(e.labels||[])].map(l=>tidy(l.innerText)).filter(Boolean);
+    if(labels.length===1)return labels[0];
+    if(e.getAttribute('aria-label'))return tidy(e.getAttribute('aria-label'));
+    let p=e.parentElement;
+    for(let i=0;i<3&&p;i++,p=p.parentElement){
+      const labels=[...p.querySelectorAll('label')].filter(vis);
+      if(labels.length===1&&p.querySelectorAll('input,textarea,select').length===1)
+        return tidy(labels[0].innerText);
+    }
+    return '';
+  };
+  const byName=(root,name)=>[...root.querySelectorAll('input,textarea,select')]
+    .filter(vis).filter(e=>label(e).replace(/\*$/,'').trim().toLowerCase()===name.toLowerCase());
+  const titles=[...document.querySelectorAll('input')].filter(vis).filter(e=>
+    /^job title\s*\*?$/i.test(label(e)));
+  const cards=[];
+  for(const title of titles){
+    let root=null;
+    for(let p=title.parentElement,depth=0;p&&depth<15;p=p.parentElement,depth++){
+      if(byName(p,'Job Title').length!==1)continue;
+      if(byName(p,'Company').length!==1)continue;
+      if(byName(p,'Role Description').length!==1)continue;
+      if(byName(p,'I currently work here').length!==1)continue;
+      root=p;break;
+    }
+    if(!root)continue;
+    if(cards.some(c=>c.root===root))continue;
+    cards.push({root,titleInput:byName(root,'Job Title')[0]});
+  }
+  // Never leave stale markers from an earlier script invocation.
+  document.querySelectorAll('[data-jobagent-work-entry-target]').forEach(e=>
+    e.removeAttribute('data-jobagent-work-entry-target'));
+  return {
+    inputCount:titles.length,
+    cards:cards.map((c,i)=>{
+      c.root.setAttribute('data-jobagent-work-card',String(i));
+      const field=name=>byName(c.root,name)[0]||null;
+      const month=byName(c.root,'Month'),year=byName(c.root,'Year');
+      return {index:i,title:tidy(field('Job Title')?.value),
+        company:tidy(field('Company')?.value),
+        roleDescriptionFilled:!!tidy(field('Role Description')?.value),
+        current:!!field('I currently work here')?.checked,
+        months:month.map(e=>tidy(e.value)).slice(0,2),
+        years:year.map(e=>tidy(e.value)).slice(0,2),
+        datePairCount:Math.min(month.length,year.length)};
+    })
+  };
+ });
+}
+function cardRecordIndex(card,records){
+ if(!card.title&&!card.company)return null;
+ if(!card.title||!card.company)
+   fail('An existing Work Experience entry has only one identity field; review rather than overwrite.');
+ const hits=records.map((r,i)=>({r,i})).filter(x=>
+   norm(x.r.company)===norm(card.company)&&norm(x.r.title)===norm(card.title));
+ if(hits.length!==1)
+   fail('An existing Work Experience entry cannot be uniquely matched to audited CV; no new job added.');
+ return hits[0].i;
+}
+function cardComplete(card,record){
+ if(!record.dates||!card.roleDescriptionFilled)return false;
+ if(card.current!==record.dates.current)return false;
+ if(!matches('Month',card.months[0],record.dates.start)||
+    !matches('Year',card.years[0],record.dates.start))return false;
+ if(!record.dates.current){
+   if(!matches('Month',card.months[1],record.dates.end)||
+      !matches('Year',card.years[1],record.dates.end))return false;
+ }
+ return true;
+}
+function analyzeCards(cards,records){
+ if(!cards.length)fail('No open Work Experience entry could be safely identified.');
+ const matchesByIndex=[],blanks=[];
+ for(const c of cards){
+   const index=cardRecordIndex(c,records);
+   if(index===null){blanks.push(c);continue;}
+   if(matchesByIndex.some(x=>x.index===index))
+     fail('Two open Work Experience entries match the same CV record; duplicate risk.');
+   matchesByIndex.push({index,card:c});
+ }
+ if(blanks.length>1)fail('Multiple blank work forms; no safe target.');
+ const latest=matchesByIndex.sort((a,b)=>b.index-a.index)[0]||null;
+ if(!latest)fail('No existing CV-matched Work Experience entry. Refusing to guess next job.');
+ if(!cardComplete(latest.card,records[latest.index]))
+   fail('Most recent visible work entry dates or description are not confirmed; finish that entry before adding.');
+ // Older entries may be collapsed, so do NOT require every earlier job to
+ // be visible. Still never guess a future role out of sequence.
+ const nextIndex=latest.index+1;
+ if(nextIndex>=records.length)return {allDone:true,lastIndex:latest.index,blank:blanks[0]||null};
+ if(blanks.length===1 && !blanks[0])fail('Unexpected blank-entry state.');
+ return {allDone:false,nextIndex,lastIndex:latest.index,
+   blank:blanks[0]||null};
+}
+async function locateAddAnother(page){
+ return page.evaluate(()=>{
+  const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+  const text=e=>String(e.innerText||e.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim();
+  const btn=[...document.querySelectorAll('button,[role="button"]')]
+    .filter(vis).filter(e=>/^add another$/i.test(text(e)));
+  if(btn.length!==1)return {ready:false,reason:'Add Another button is not unique',count:btn.length};
+  const target=btn[0];
+  const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')]
+    .filter(vis).filter(e=>/^(work experience|education|certifications|languages|skills|resume\/cv|websites)$/i.test(text(e)));
+  const preceding=headings.filter(e=>!!(e.compareDocumentPosition(target)&Node.DOCUMENT_POSITION_FOLLOWING));
+  const nearby=preceding.at(-1);
+  if(!nearby || !/^work experience$/i.test(text(nearby)))
+    return {ready:false,reason:'Add Another is not inside Work Experience',
+      nearestSection:nearby?text(nearby):'(none)'};
+  target.setAttribute('data-jobagent-work-add-another','1');
+  return {ready:true,section:'Work Experience'};
+ });
+}
+async function tagBlank(page,index){
+ return page.evaluate(index=>{
+   const roots=[...document.querySelectorAll('[data-jobagent-work-card]')];
+   for(const root of roots)root.removeAttribute('data-jobagent-work-entry-target');
+   const root=document.querySelector('[data-jobagent-work-card="'+index+'"]');
+   if(!root)return false;
+   root.setAttribute('data-jobagent-work-entry-target','1');
+   return true;
+ },index);
+}
+async function addNextWork(page,deps){
+ await deps.checkStage(page,deps);
+ const records=recordList();
+ const before=await inspectWorkCards(page);
+ const plan=analyzeCards(before.cards,records);
+ if(plan.allDone){
+   console.log('ALL WORK HISTORY ENTRIES ALREADY PRESENT: '+records.length);
+   return {done:true,count:records.length};
+ }
+ console.log('NEXT AUDITED WORK RECORD:',plan.nextIndex+1,'of',records.length,
+   '|',records[plan.nextIndex].company,'|',records[plan.nextIndex].title);
+ let target=plan.blank;
+ if(!target){
+   const add=await locateAddAnother(page);
+   if(!add.ready)fail('Work Experience Add Another not safely identified: '+JSON.stringify(add));
+   const button=page.locator('[data-jobagent-work-add-another="1"]');
+   if(await button.count()!==1||!await button.isVisible()||!await button.isEnabled())
+     fail('Add Another control is unavailable; did not click.');
+   console.log('CLICKING WORK EXPERIENCE ADD ANOTHER (not Save or Submit)...');
+   await button.click({timeout:6000});
+   // Some Workday variants collapse previous work cards; others display all.
+   for(let k=0;k<8;k++){
+     await page.waitForTimeout(300);
+     const after=await inspectWorkCards(page);
+     const empty=after.cards.filter(c=>!c.title&&!c.company);
+     if(empty.length===1){target=empty[0];break;}
+     if(empty.length>1)fail('Multiple blank entries appeared after Add Another; stopped.');
+   }
+   if(!target)fail('Add Another clicked but a unique empty work form did not appear. Do not click twice.');
+ }
+ // Re-enumerate once more immediately before tagging the blank. The index
+ // is DOM-local and may have changed following React re-renders.
+ const fresh=await inspectWorkCards(page);
+ const blanks=fresh.cards.filter(c=>!c.title&&!c.company);
+ if(blanks.length!==1)fail('Blank work entry changed; no candidate fields touched.');
+ if(!await tagBlank(page,blanks[0].index))
+   fail('Blank work entry could not be scoped.');
+ const result=await fillOpenWork(page,deps,['--work-index='+plan.nextIndex,'--scoped']);
+ if(result.partial){
+   console.log('WORK ENTRY PARTIAL: '+(plan.nextIndex+1)+' of '+records.length);
+   console.log('Do not Add Another until this entry is complete.');
+   return {done:false,partial:true,recordIndex:plan.nextIndex,result};
+ }
+ console.log('WORK ENTRY ADDED AND VERIFIED:',plan.nextIndex+1,'of',records.length);
+ console.log('No Save and Continue or Submit action occurred.');
+ return {done:true,recordIndex:plan.nextIndex,count:records.length};
+}
+module.exports={inspectWorkCards,cardRecordIndex,cardComplete,analyzeCards,locateAddAnother,tagBlank,addNextWork};
