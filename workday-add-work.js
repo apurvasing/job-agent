@@ -82,7 +82,12 @@ function cardRecordIndex(card,records){
     // Treat it as the SAME record, not a new job; never change the form title.
     (norm(card.company)==='amadeus' &&
      norm(card.title)==='product owner tech transaction' &&
-     norm(x.r.title)==='product manager tech transaction outpayce')));
+     norm(x.r.title)==='product manager tech transaction outpayce') ||
+    // Workday historical SpiceJet title and employer aliases.
+    (norm(card.company)==='spicejet' &&
+     norm(card.title)==='sr product owner tech product manager' &&
+     norm(x.r.company)==='spicejet airlines spicetech' &&
+     norm(x.r.title)==='sr product manager tech product manager')));
  if(hits.length!==1){
    // Never infer identity by list position. Report the actual visible identity,
    // plus close company/title candidates, so Workday normalization can be fixed.
