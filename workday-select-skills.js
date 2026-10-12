@@ -5,7 +5,7 @@ async function selectSkills(page,candidates){
  const results={added:[],alreadyPresent:[],unresolved:[]};
  for(const skill of candidates){
   try{
-   const input=page.getByRole('textbox',{name:/type to add skills/i});
+   const input=page.locator('input[placeholder="Type to Add Skills"],input[aria-label="Type to Add Skills"]');
    if(await input.count()!==1 || !await input.isVisible())throw Error('Skills input not unique or visible');
    const present=await page.evaluate(name=>{
     const n=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
