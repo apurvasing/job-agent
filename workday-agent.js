@@ -187,6 +187,19 @@ async function verifyWorkdayRole(page,ctx){
 
 async function capturePosting(page,ctx){
   const url=listingUrl(page.url());
+  const result=await confirmedWorkdayRecord(page,ctx);
+  if(result.confirmed){
+    const description=await workdayDescriptionAsText(page,result.backend.description);
+    if(description.length>=450 && /minimum qualifications/i.test(description) &&
+       /responsibilities/i.test(description))
+      return {url,description,title:result.backend.title,
+        backendDescriptionHash:hash(result.backend.description),verifiedBackend:true};
+    stop('Backend JR4941 verified, but job description was incomplete. CV preparation blocked.');
+  }
+  // Legacy Workday listing fallback is permitted only when the exact
+  // original title is still displayed in the active application.
+  if(!result.observed.activeRole||norm(result.observed.activeRole)!==norm(CONFIG.title))
+    stop('Workday requisition/title is unverified. Use --verify-job and share the output.');
   const t=await ctx.newPage();
   try{
     await t.goto(url,{waitUntil:'domcontentloaded',timeout:40000});
@@ -218,30 +231,35 @@ async function capturePosting(page,ctx){
     if(v.description.length<500||!/minimum qualifications/i.test(v.description)||
       !/responsibilities/i.test(v.description))
       stop('Could not extract a verified complete Workday JD; CV not overwritten.');
-    return {url,description:v.description};
+    return {url,description:v.description,title:CONFIG.title,
+      backendDescriptionHash:null,verifiedBackend:false};
   }finally{await t.close().catch(()=>{});}
 }
 async function prepare(page,ctx){
   if(!validUrl(page.url(),true))stop('Wrong Workday requisition.');
   const view=await inspect(page);
   if(view.closed)stop('Workday indicates the application is closed.');
-  if(view.activeRole && norm(view.activeRole)!==norm(CONFIG.title))
-    stop('WORKDAY ROLE MISMATCH: visible application='+view.activeRole+
-      ' but configured CV target='+CONFIG.title+
-      '. Do not generate/upload a CV for the wrong role. Confirm the current requisition and title.');
-  // Do not spend model calls again on the same already-audited CV.
+  // Reuse an already audited PDF without spending more AI credits.
   if(fs.existsSync(manifest)){
-    try {
+    try{
       const prior=prepared();
+      if(!view.activeRole||norm(view.activeRole)!==norm(prior.roleTitle))
+        stop('Prepared CV does not match the current Workday application title.');
       console.log('AUDITED WORKDAY CV ALREADY PREPARED:',prior.cvPath);
       console.log('REUSED: zero AI calls. Run --inspect or --fill.');
       return;
-    } catch(e) {
-      console.log('Old Workday preparation is not reusable:',e.message);
-    }
+    }catch(e){console.log('Existing CV not reusable:',e.message);}
   }
+  // Only modify local job/CV files after source requisition and title pass
+  // backend verification (or the strict legacy same-title fallback).
   const jobData=await capturePosting(page,ctx);
-  const job={company:CONFIG.company,title:CONFIG.title,url:jobData.url,
+  const roleTitle=jobData.title;
+  if(!view.activeRole||norm(view.activeRole)!==norm(roleTitle))
+    stop('WORKDAY ROLE MISMATCH: active='+view.activeRole+
+      ' vs verified job title='+roleTitle+'. No candidate files modified.');
+  console.log('VERIFIED WORKDAY JOB:',CONFIG.req,'|',roleTitle,
+    '| backend evidence:',jobData.verifiedBackend);
+  const job={company:CONFIG.company,title:roleTitle,url:jobData.url,
     description:jobData.description,extractedAt:new Date().toISOString()};
   fs.writeFileSync('current_job.json',JSON.stringify(job,null,2),{mode:0o600});
   const context=createJobContext({source:'Workday',sourceUrl:job.url,sourceJobId:CONFIG.req,
@@ -253,14 +271,17 @@ async function prepare(page,ctx){
   run('validate-cv.js');
   run('generate-cv.js');
   const cv=read('tailored_cv.json'),audit=read('cv_audit.json');
-  const pdf=path.join(__dirname,'CV',safe(CONFIG.company),safe(CONFIG.title),'Apurva_Singh_CV.pdf');
+  const pdf=path.join(__dirname,'CV',safe(CONFIG.company),safe(roleTitle),'Apurva_Singh_CV.pdf');
   if(!fs.existsSync(pdf)||fs.statSync(pdf).size<1000||audit.status!=='PASS'||
       norm(cv.target?.company)!==norm(CONFIG.company)||
-      norm(cv.target?.role)!==norm(CONFIG.title))
+      norm(cv.target?.role)!==norm(roleTitle))
     stop('Workday tailored CV failed audit/path/identity checks.');
-  const saved={version:1,req:CONFIG.req,host:CONFIG.host,contextId:context.id,
-    cvPath:pdf,cvHash:hash(fs.readFileSync(pdf)),jobHash:hash(JSON.stringify(job)),
-    preparedAt:new Date().toISOString(),submitted:false};
+  const saved={version:2,req:CONFIG.req,host:CONFIG.host,roleTitle,
+    verifiedBackend:jobData.verifiedBackend,
+    apiDescriptionHash:jobData.backendDescriptionHash,
+    contextId:context.id,cvPath:pdf,cvHash:hash(fs.readFileSync(pdf)),
+    jobHash:hash(JSON.stringify(job)),preparedAt:new Date().toISOString(),
+    submitted:false};
   fs.mkdirSync(path.dirname(manifest),{recursive:true,mode:0o700});
   fs.writeFileSync(manifest+'.tmp',JSON.stringify(saved,null,2)+'\n',{mode:0o600});
   fs.renameSync(manifest+'.tmp',manifest);
@@ -270,27 +291,43 @@ async function prepare(page,ctx){
 function prepared(){
   if(!fs.existsSync(manifest))stop('No job-specific Workday CV. Run --prepare first.');
   const m=JSON.parse(fs.readFileSync(manifest,'utf8'));
-  if(m.submitted!==false||m.version!==1||m.req!==CONFIG.req||
-    m.host!==CONFIG.host||!fs.existsSync(m.cvPath))
-    stop('Saved Workday manifest invalid.');
+  if(m.submitted!==false||m.version!==2||m.req!==CONFIG.req||
+    m.host!==CONFIG.host||!m.roleTitle||!fs.existsSync(m.cvPath))
+    stop('Saved Workday manifest invalid or outdated. Run --prepare again.');
   const j=read('current_job.json'),cv=read('tailored_cv.json'),audit=read('cv_audit.json');
   if(!validUrl(j.url,true)||norm(j.company)!==norm(CONFIG.company)||
-    norm(j.title)!==norm(CONFIG.title)||norm(cv.target?.company)!==norm(j.company)||
+    norm(j.title)!==norm(m.roleTitle)||norm(cv.target?.company)!==norm(j.company)||
     norm(cv.target?.role)!==norm(j.title)||audit.status!=='PASS'||
     m.jobHash!==hash(JSON.stringify(j))||
     m.cvHash!==hash(fs.readFileSync(m.cvPath)))
     stop('Prepared CV/job/audit mismatch; do not fill this Workday form.');
+  if(norm(m.roleTitle)!==norm(CONFIG.title)){
+    // A retitled job can only be used if the same-origin Workday backend
+    // verified the new title and exact requisition, never by URL alone.
+    if(!m.verifiedBackend||!m.apiDescriptionHash)
+      stop('Unverified Workday role title changed. Refusing to use prepared CV.');
+    const evidenceFile=path.join(__dirname,'application_sessions',
+      'workday-JR4941-role-evidence.json');
+    if(!fs.existsSync(evidenceFile))
+      stop('Backend job identity evidence missing. Run --verify-job again.');
+    const evidence=JSON.parse(fs.readFileSync(evidenceFile,'utf8'));
+    if(evidence.submitted!==false||evidence.version!==1||
+       evidence.req!==CONFIG.req||norm(evidence.apiTitle)!==norm(m.roleTitle)||
+       evidence.apiDescriptionHash!==m.apiDescriptionHash)
+      stop('Workday evidence/target disagreement. Refusing to use CV.');
+  }
   return m;
 }
 // Unique, exact personal-field matching. Never touch dropdowns, screening,
 // gender, citizenship, consent, experience, or education without live inspection.
 async function fill(page){
   if(!validUrl(page.url(),true))stop('Active tab does not match Workday JR4941.');
-  prepared();
+  const cvManifest=prepared();
   const snap=await inspect(page);
   if(snap.closed)stop('Job appears closed.');
-  if(snap.activeRole && norm(snap.activeRole)!==norm(CONFIG.title))
-    stop('WORKDAY ROLE MISMATCH: visible='+snap.activeRole+' vs CV target='+CONFIG.title+
+  if(!snap.activeRole||norm(snap.activeRole)!==norm(cvManifest.roleTitle))
+    stop('WORKDAY ROLE MISMATCH: visible='+snap.activeRole+
+      ' vs audited CV target='+cvManifest.roleTitle+
       '. No personal details filled. Verify job identity first.');
   if(snap.password||snap.security)
     stop('Workday login/verification is required. Complete it manually.');
