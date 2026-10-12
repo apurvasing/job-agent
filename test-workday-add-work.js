@@ -45,6 +45,25 @@ assert.throws(()=>analyzeCards([one,card(1,{partial:true}),card(2,{blank:true})]
  /Incomplete matched/);
 assert.throws(()=>analyzeCards([],records),/No open Work Experience/);
 const fs=require('node:fs');
+const {assess}=require('./workday-work-state');
+const empty={validSection:true,expandedInputCount:0,knownCvMatches:[],
+ editOrDelete:[],addAnotherCount:0,addCount:1,unexpectedLines:[]};
+assert.equal(assess(empty).safeToOpen,true,'Empty refreshed section can be reopened');
+assert.equal(assess({...empty,validSection:false}).safeToOpen,false);
+assert.equal(assess({...empty,expandedInputCount:1}).safeToOpen,false);
+assert.equal(assess({...empty,knownCvMatches:[0]}).safeToOpen,false);
+assert.equal(assess({...empty,editOrDelete:['Edit']}).safeToOpen,false);
+assert.equal(assess({...empty,addAnotherCount:1}).safeToOpen,false);
+assert.equal(assess({...empty,addCount:2}).safeToOpen,false);
+assert.equal(assess({...empty,unexpectedLines:['Senior Product Manager']}).safeToOpen,false);
+const stateText=fs.readFileSync(require.resolve('./workday-work-state'),'utf8');
+assert.ok(moduleText.includes('openEmptyWorkSection(page,records,deps.checkStage,deps)'),
+ 'Refresh recovery requires section-specific empty-state gate');
+assert.ok(moduleText.includes('opened.cards.length===1'),
+ 'Reopened blank Work Experience form must be unique');
+assert.ok(stateText.includes("trigger.click({timeout:5500})"),
+ 'Only Work Experience labelled Add may be clicked');
+
 const moduleText=fs.readFileSync(require.resolve('./workday-add-work'),'utf8');
 const experience=fs.readFileSync(require.resolve('./workday-experience'),'utf8');
 const workfill=fs.readFileSync(require.resolve('./workday-workfill'),'utf8');
