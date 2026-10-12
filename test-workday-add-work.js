@@ -67,7 +67,12 @@ assert.ok(stateText.includes("trigger.click({timeout:5500})"),
 const experience=fs.readFileSync(require.resolve('./workday-experience'),'utf8');
 const workfill=fs.readFileSync(require.resolve('./workday-workfill'),'utf8');
 assert.ok(moduleText.includes("locateAddAnother(page)"));
-assert.ok(moduleText.includes("btn.length!==1"));
+assert.ok(moduleText.includes("const work=tagged.filter(x=>/^work experience$/i.test(x.section))"),
+  'Select Add Another only from Work Experience even when other sections also have one');
+assert.ok(moduleText.includes("if(work.length!==1)"),
+  'Refuse multiple Add Another buttons within Work Experience');
+assert.ok(moduleText.includes("otherButtons:btn.length-1"),
+  'Other section buttons must not block the Work Experience action');
 assert.ok(moduleText.includes("tagBlank(page,candidates[0].index)"));
 assert.ok(moduleText.includes("'--scoped'"));
 assert.ok(experience.includes("argv.includes('--add-all-work')"));
