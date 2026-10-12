@@ -132,6 +132,17 @@ async function prepare(page,ctx){
   if(!validUrl(page.url(),true))stop('Wrong Workday requisition.');
   const view=await inspect(page);
   if(view.closed)stop('Workday indicates the application is closed.');
+  // Do not spend model calls again on the same already-audited CV.
+  if(fs.existsSync(manifest)){
+    try {
+      const prior=prepared();
+      console.log('AUDITED WORKDAY CV ALREADY PREPARED:',prior.cvPath);
+      console.log('REUSED: zero AI calls. Run --inspect or --fill.');
+      return;
+    } catch(e) {
+      console.log('Old Workday preparation is not reusable:',e.message);
+    }
+  }
   const jobData=await capturePosting(page,ctx);
   const job={company:CONFIG.company,title:CONFIG.title,url:jobData.url,
     description:jobData.description,extractedAt:new Date().toISOString()};
@@ -245,7 +256,7 @@ async function fill(page){
   console.log('Resume, education, experience, unknown choices and final submission remain for review.');
   console.log('No Next, Review or Submit button was clicked.');
 }
-(async()=>{
+if(require.main===module) (async()=>{
   const mode=process.argv[2]||'--inspect';
   if(!['--inspect','--prepare','--fill'].includes(mode))
     stop('Usage: node workday-agent.js --inspect | --prepare | --fill');
@@ -260,3 +271,5 @@ async function fill(page){
     else await fill(page);
   },mode!=='--inspect');
 })().catch(e=>{console.error('\nSTOPPED:',e.message);process.exitCode=1;});
+
+module.exports={validUrl,listingUrl,CONFIG};
