@@ -3,6 +3,7 @@
 // No added employers, no Add Another, no navigation, no CV generation, no submit.
 const fs=require('node:fs');
 const path=require('node:path');
+const {chooseMonthYear}=require('./workday-date-controls');
 const normalize=s=>String(s||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
 const fail=m=>{throw new Error(m);};
 const months={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
@@ -133,42 +134,10 @@ async function fillOne(page,name,value,kind='text'){
   console.log('WORK HISTORY FILLED:',name,'(verified; content withheld)');
 }
 async function fillMonthYear(page,startOrEnd,date){
-  const form=await mapWorkForm(page);
-  if(form.Month.count<1||form.Year.count<1)
-    return {done:false,reason:'Month and Year inputs are not exposed'};
-  // On a current role, Workday commonly removes end-date fields after
-  // the current-role checkbox is checked.
-  const expectedPosition=startOrEnd==='start'?0:1;
-  const monthInputs=page.locator(key('Month')),yearInputs=page.locator(key('Year'));
-  if(await monthInputs.count()<=expectedPosition||await yearInputs.count()<=expectedPosition)
-    return {done:false,reason:'Date field pair not present for '+startOrEnd};
-  const month=monthInputs.nth(expectedPosition);
-  const year=yearInputs.nth(expectedPosition);
-  if(await month.isDisabled()||await year.isDisabled()||
-     await month.getAttribute('readonly')!==null||
-     await year.getAttribute('readonly')!==null)
-    return {done:false,reason:'Date fields require Workday calendar picker'};
-  // Fill month/year only with existing, fully specified year and month.
-  // If date inputs reject typing, report the blocker rather than substituting today.
-  const pair=[{field:month,label:'Month',value:date.monthName},
-              {field:year,label:'Year',value:String(date.year)}];
-  for(const {field,label,value} of pair){
-    const original=await field.inputValue();
-    if(normalize(original)){
-      // Workday may display a numeric month, or short English month.
-      const ok=label==='Month'
-        ? [String(date.month),String(date.month).padStart(2,'0'),
-          date.monthName,date.monthName.slice(0,3)].some(x=>normalize(x).toLowerCase()===normalize(original).toLowerCase())
-        : normalize(original)===normalize(value);
-      if(!ok)return {done:false,reason:'Existing '+startOrEnd+' '+label+' differs; preserved'};
-      continue;
-    }
-    try{await field.fill(label==='Month'?date.monthName:value,{timeout:4500});}
-    catch(e){return {done:false,reason:'Workday '+startOrEnd+' '+label+' rejected typed input'};}
-    if(!normalize(await field.inputValue()))
-      return {done:false,reason:'Workday '+startOrEnd+' '+label+' remained empty after typing'};
-  }
-  return {done:true};
+  // Date fields in this Workday tenant are controlled widgets. Direct
+  // input.fill() can reset the month. Use only exact option selection.
+  await mapWorkForm(page);
+  return chooseMonthYear(page,startOrEnd,date);
 }
 async function fillOpenWork(page,deps,argv=[]){
   const {checkStage}=deps;
@@ -200,10 +169,18 @@ async function fillOpenWork(page,deps,argv=[]){
   await fillOne(page,'I currently work here',record.dates.current,'checkbox');
   let start=await fillMonthYear(page,'start',record.dates.start);
   console.log('START DATE:',start.done?'verified':start.reason);
+  if(!start.done && start.diagnostic)
+    console.log('DATE WIDGET DIAGNOSTIC:',JSON.stringify(start.diagnostic));
+  if(!start.done && Array.isArray(start.options))
+    console.log('DATE PICKER VISIBLE OPTIONS:',JSON.stringify(start.options));
   let end={done:record.dates.current};
   if(!record.dates.current){
     end=await fillMonthYear(page,'end',record.dates.end);
     console.log('END DATE:',end.done?'verified':end.reason);
+    if(!end.done && end.diagnostic)
+      console.log('END DATE WIDGET DIAGNOSTIC:',JSON.stringify(end.diagnostic));
+    if(!end.done && Array.isArray(end.options))
+      console.log('END DATE PICKER VISIBLE OPTIONS:',JSON.stringify(end.options));
   }else console.log('END DATE: current employment, no end date.');
   console.log('WORK HISTORY:',start.done&&end.done?'fields completed for review':'dates need UI review',
     '| no Add Another, Next, or Submit.');
