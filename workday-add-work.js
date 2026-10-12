@@ -99,8 +99,13 @@ function analyzeCards(cards,records){
  if(blanks.length>1)fail('Multiple blank work forms; no safe target.');
  const latest=matchesByIndex.sort((a,b)=>b.index-a.index)[0]||null;
  if(!latest)fail('No existing CV-matched Work Experience entry. Refusing to guess next job.');
- if(!cardComplete(latest.card,records[latest.index]))
-   fail('Most recent visible work entry dates or description are not confirmed; finish that entry before adding.');
+ if(!cardComplete(latest.card,records[latest.index])){
+   if(blanks.length)fail('Incomplete matched work entry and a blank entry are both open; review required.');
+   // Resume the SAME incomplete audited record rather than clicking Add
+   // Another again after an earlier partial date/description failure.
+   return {allDone:false,nextIndex:latest.index,lastIndex:latest.index,
+     resume:true,target:latest.card,blank:null};
+ }
  // Older entries may be collapsed, so do NOT require every earlier job to
  // be visible. Still never guess a future role out of sequence.
  const nextIndex=latest.index+1;
@@ -117,8 +122,11 @@ async function locateAddAnother(page){
     .filter(vis).filter(e=>/^add another$/i.test(text(e)));
   if(btn.length!==1)return {ready:false,reason:'Add Another button is not unique',count:btn.length};
   const target=btn[0];
-  const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')]
-    .filter(vis).filter(e=>/^(work experience|education|certifications|languages|skills|resume\/cv|websites)$/i.test(text(e)));
+  const headings=[...document.querySelectorAll(
+    'h1,h2,h3,h4,h5,h6,[role="heading"],legend,span,strong,p,[data-automation-id*="sectionTitle"]'
+  )].filter(vis)
+    .filter(e=>/^(work experience|education|certifications|languages|skills|resume\/cv|websites)$/i.test(text(e)))
+    .filter(e=>![...e.children].some(ch=>text(ch)===text(e)));
   const preceding=headings.filter(e=>!!(e.compareDocumentPosition(target)&Node.DOCUMENT_POSITION_FOLLOWING));
   const nearby=preceding.at(-1);
   if(!nearby || !/^work experience$/i.test(text(nearby)))
@@ -147,9 +155,10 @@ async function addNextWork(page,deps){
    console.log('ALL WORK HISTORY ENTRIES ALREADY PRESENT: '+records.length);
    return {done:true,count:records.length};
  }
- console.log('NEXT AUDITED WORK RECORD:',plan.nextIndex+1,'of',records.length,
+ console.log(plan.resume?'RESUMING AUDITED WORK RECORD:':'NEXT AUDITED WORK RECORD:',
+   plan.nextIndex+1,'of',records.length,
    '|',records[plan.nextIndex].company,'|',records[plan.nextIndex].title);
- let target=plan.blank;
+ let target=plan.blank||plan.target||null;
  if(!target){
    const add=await locateAddAnother(page);
    if(!add.ready)fail('Work Experience Add Another not safely identified: '+JSON.stringify(add));
@@ -171,10 +180,13 @@ async function addNextWork(page,deps){
  // Re-enumerate once more immediately before tagging the blank. The index
  // is DOM-local and may have changed following React re-renders.
  const fresh=await inspectWorkCards(page);
- const blanks=fresh.cards.filter(c=>!c.title&&!c.company);
- if(blanks.length!==1)fail('Blank work entry changed; no candidate fields touched.');
- if(!await tagBlank(page,blanks[0].index))
-   fail('Blank work entry could not be scoped.');
+ const candidates=plan.resume?
+   fresh.cards.filter(c=>cardRecordIndex(c,records)===plan.nextIndex):
+   fresh.cards.filter(c=>!c.title&&!c.company);
+ if(candidates.length!==1)
+   fail('Target Work Experience entry changed or became ambiguous; no candidate fields touched.');
+ if(!await tagBlank(page,candidates[0].index))
+   fail('Target Work Experience entry could not be scoped.');
  const result=await fillOpenWork(page,deps,['--work-index='+plan.nextIndex,'--scoped']);
  if(result.partial){
    console.log('WORK ENTRY PARTIAL: '+(plan.nextIndex+1)+' of '+records.length);
@@ -185,4 +197,26 @@ async function addNextWork(page,deps){
  console.log('No Save and Continue or Submit action occurred.');
  return {done:true,recordIndex:plan.nextIndex,count:records.length};
 }
-module.exports={inspectWorkCards,cardRecordIndex,cardComplete,analyzeCards,locateAddAnother,tagBlank,addNextWork};
+async function addAllRemainingWork(page,deps){
+ const records=recordList();
+ let done=0;
+ for(let i=0;i<records.length;i++){
+   const result=await addNextWork(page,deps);
+   if(result.partial){
+     console.log('BATCH PAUSED: Incomplete job entry '+(result.recordIndex+1)+
+       '. Rerun this command to resume the same entry, not create a duplicate.');
+     return {done:false,added:done,partial:result.recordIndex};
+   }
+   if(result.allDone){
+     console.log('LAST CV RECORD ALREADY VISIBLE. Review Workday history before Save and Continue.');
+     return {done:true,added:done};
+   }
+   done++;
+   if(result.recordIndex===records.length-1){
+     console.log('LAST AUDITED CV WORK ENTRY VERIFIED. Review all entries before continuing.');
+     return {done:true,added:done};
+   }
+ }
+ return {done:false,added:done,reason:'Safeguard iteration limit reached'};
+}
+module.exports={inspectWorkCards,cardRecordIndex,cardComplete,analyzeCards,locateAddAnother,tagBlank,addNextWork,addAllRemainingWork};
