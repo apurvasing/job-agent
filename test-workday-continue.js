@@ -6,6 +6,22 @@ const fs=require('node:fs');
 const {advanceMyInformation,alphabetQuestion,explicitHistory}=
   require('./workday-continue');
 const source=fs.readFileSync(require.resolve('./workday-continue'),'utf8');
+const {phoneTypeArg,explicitSource}=require('./workday-fields');
+const workdayFieldsSource=fs.readFileSync(require.resolve('./workday-fields'),'utf8');
+assert.equal(phoneTypeArg(['--phone-type=mobile']),'mobile');
+assert.equal(phoneTypeArg(['--phone-type=home']),'home');
+assert.throws(()=>phoneTypeArg([]),/Confirm your actual phone type/);
+assert.throws(()=>phoneTypeArg(['--phone-type=unknown']));
+assert.equal(explicitSource([]),'linkedin');
+assert.throws(()=>explicitSource(['--source=other']));
+assert.ok(workdayFieldsSource.includes('btn.length!==1'),
+  'Named dropdown must have one uniquely scoped button');
+assert.ok(workdayFieldsSource.includes('o.found!==1'),
+  'Unknown or duplicated dropdown option must stop safely');
+assert.ok(source.includes('await fillDiscoveredRequired(page,argv)'),
+  'Continue must handle server-reported required source and phone type');
+assert.ok(!source.includes('await handlePhoneCode(page,before)'),
+  'Do not block on phone code search input mistaken for a required dropdown');
 assert.ok(alphabetQuestion('Have you ever worked with Alphabet as Temp/Vendor/Contractor, or as a full-time employee?*'));
 assert.ok(!alphabetQuestion('Have you ever accepted a severance payment?*'));
 assert.equal(explicitHistory([]),null);
