@@ -203,12 +203,12 @@ async function uploadAuditedCV(page,manifest){
   return {status:'attachment-visible'};
 }
 async function experience(page,deps,argv=[]){
-  const allowed=new Set(['--open-work','--open-education','--upload-cv','--fill-work','--add-next-work','--add-all-work']);
+  const allowed=new Set(['--open-work','--open-education','--upload-cv','--fill-work','--add-next-work','--add-all-work','--setup']);
   if(argv.some(a=>!allowed.has(a)&&!/^--work-index=\d+$/.test(a)))
     stop('Usage: --experience [--open-work | --open-education | --upload-cv | --fill-work | --add-next-work | --add-all-work] [--work-index=N]');
   if(argv.some(a=>/^--work-index=/.test(a))&&!argv.includes('--fill-work'))
     stop('--work-index is permitted only with --fill-work.');
-  const actions=['--open-work','--open-education','--upload-cv','--fill-work','--add-next-work','--add-all-work']
+  const actions=['--open-work','--open-education','--upload-cv','--fill-work','--add-next-work','--add-all-work','--setup']
     .filter(x=>argv.includes(x));
   if(actions.length>1)
     stop('Choose only ONE My Experience action per command.');
@@ -217,6 +217,25 @@ async function experience(page,deps,argv=[]){
   const {manifest}=await checkStage(page,deps);
   console.log('MY EXPERIENCE: JR4941 | audited CV confirmed');
   let result=await mapExperience(page);
+  if(argv.includes('--setup')){
+    // One safe workflow: complete CV-backed employment history, attach the
+    // audited PDF, then open Education for verified manual entry.
+    // Never continue after a partial work-history write.
+    const work=await addAllRemainingWork(page,{...deps,checkStage});
+    if(!work.done)stop('Work history incomplete. Setup stopped before upload/education: '+JSON.stringify(work));
+    await checkStage(page,deps);
+    const resume=await uploadAuditedCV(page,manifest);
+    await checkStage(page,deps);
+    const edu=await mapExperience(page);
+    if(edu.fields.some(f=>/^(school|university|institution|degree|field of study|grade|gpa)$/i.test(f.label))){
+      console.log('EDUCATION FORM ALREADY OPEN; no second Add clicked.');
+    }else{
+      await openEducation(page);
+    }
+    console.log('WORKDAY SETUP:',JSON.stringify({work,resume,education:'OPEN_FOR_CV_VERIFIED_ENTRY',submitted:false}));
+    console.log('STOPPED BEFORE SAVE AND CONTINUE OR FINAL SUBMISSION.');
+    return {work,resume,education:'open',submitted:false};
+  }
   if(argv.includes('--add-next-work')||argv.includes('--add-all-work')){
     const actionDeps={...deps,checkStage};
     const result=argv.includes('--add-all-work')
