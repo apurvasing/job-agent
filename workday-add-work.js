@@ -71,20 +71,73 @@ async function inspectWorkCards(page){
   };
  });
 }
+// Explicit user-confirmed role titles override older Workday display names.
+// Company aliases identify the record but NEVER justify retaining a wrong title.
+const STRICT_TITLES=[
+ {cvCompany:'amadeus',workdayCompanies:['amadeus'],title:'Product Manager'},
+ {cvCompany:'spicejet airlines spicetech',workdayCompanies:['spicejet','spicejet airlines spicetech'],title:'Senior Product Manager'}
+];
+function strictTitleFor(record){
+ return STRICT_TITLES.find(x=>norm(record.company)===x.cvCompany)?.title||null;
+}
+function identityMatch(card,record){
+ const expected=strictTitleFor(record);
+ const rule=STRICT_TITLES.find(x=>norm(record.company)===x.cvCompany);
+ if(rule && rule.workdayCompanies.includes(norm(card.company))){
+   const allowed=rule.cvCompany==='amadeus'
+    ?['product owner tech transaction','product manager tech transaction outpayce',
+      'product manager']
+    :['sr product owner tech product manager','sr product manager tech product manager',
+      'senior product manager'];
+   return allowed.includes(norm(card.title));
+ }
+ return norm(card.company)===norm(record.company)&&norm(card.title)===norm(record.title)||
+   (norm(card.company)==='bare anatomy' &&
+    norm(record.company)==='bare anatomy onesto labs' &&
+    norm(card.title)===norm(record.title));
+}
+async function correctStrictTitles(page,records){
+ const state=await inspectWorkCards(page);
+ const targets=[];
+ for(const card of state.cards){
+   const matches=records.map((r,i)=>({r,i})).filter(x=>identityMatch(card,x.r));
+   if(matches.length!==1)fail('Cannot safely correct role title; ambiguous company/title identity.');
+   const desired=strictTitleFor(matches[0].r);
+   if(desired && norm(card.title)!==norm(desired))targets.push({index:card.index,desired,company:card.company});
+ }
+ for(const target of targets){
+   const fresh=await inspectWorkCards(page);
+   const card=fresh.cards.find(x=>x.index===target.index);
+   if(!card||card.company!==target.company)
+     fail('Strict-title target changed before correction; no field edited.');
+   const loc=page.locator('[data-jobagent-work-card="'+target.index+'"] input')
+     .filter({visible:true});
+   // Identify the Job Title input through its native label, not input position.
+   const tagged=await page.evaluate(index=>{
+     const root=document.querySelector('[data-jobagent-work-card="'+index+'"]');
+     if(!root)return 0;
+     const fields=[...root.querySelectorAll('input')].filter(e=>
+       !!e.getClientRects().length && [...(e.labels||[])]
+         .some(l=>/^job title\\s*\\*?$/i.test(l.innerText.trim())));
+     if(fields.length===1)fields[0].setAttribute('data-jobagent-strict-title','1');
+     return fields.length;
+   },target.index);
+   if(tagged!==1)fail('Could not uniquely identify Job Title input for '+target.company);
+   const input=page.locator('[data-jobagent-strict-title="1"]');
+   if(await input.count()!==1)fail('Strict title input ambiguous.');
+   await input.fill(target.desired,{timeout:5000});
+   await input.blur();
+   if((await input.inputValue()).trim()!==target.desired)
+     fail('Strict job title correction did not persist for '+target.company);
+   console.log('STRICT TITLE VERIFIED:',target.company,'=>',target.desired);
+   await input.evaluate(e=>e.removeAttribute('data-jobagent-strict-title'));
+ }
+}
 function cardRecordIndex(card,records){
  if(!card.title&&!card.company)return null;
  if(!card.title||!card.company)
    fail('An existing Work Experience entry has only one identity field; review rather than overwrite.');
- const hits=records.map((r,i)=>({r,i})).filter(x=>
-   (norm(x.r.company)===norm(card.company)&&norm(x.r.title)===norm(card.title)) ||
-   (norm(card.company)==='amadeus' &&
-    norm(card.title)==='product owner tech transaction' &&
-    norm(x.r.company)==='amadeus' &&
-    norm(x.r.title)==='product manager tech transaction outpayce') ||
-   (norm(card.company)==='spicejet' &&
-    norm(card.title)==='sr product owner tech product manager' &&
-    norm(x.r.company)==='spicejet airlines spicetech' &&
-    norm(x.r.title)==='sr product manager tech product manager'));
+ const hits=records.map((r,i)=>({r,i})).filter(x=>identityMatch(card,x.r));
  if(hits.length!==1){
    // Never infer identity by list position. Report the actual visible identity,
    // plus close company/title candidates, so Workday normalization can be fixed.
@@ -179,6 +232,7 @@ async function tagBlank(page,index){
 async function addNextWork(page,deps){
  await deps.checkStage(page,deps);
  const records=recordList();
+ await correctStrictTitles(page,records);
  const before=await inspectWorkCards(page);
  let plan;
  if(!before.cards.length){
