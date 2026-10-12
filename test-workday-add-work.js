@@ -25,6 +25,10 @@ const card=(i,{blank=false,partial=false}={})=>{
 };
 const one=card(0);
 assert.equal(cardRecordIndex(one,records),0);
+assert.equal(cardRecordIndex({index:2,company:'SpiceJet',title:'Sr. Product Owner (Tech Product Manager)'},[
+ records[0],records[1],{...records[2],company:'SpiceJet Airlines (SpiceTech)',
+ title:'Sr. Product Manager (Tech Product Manager)'}]),2,
+ 'Existing SpiceJet historical alias must map to the same audited CV record');
 assert.equal(cardRecordIndex({index:1,company:'Amadeus',title:'Product Owner (Tech & Transaction)'},[
   records[0],{...records[1],title:'Product Manager (Tech & Transaction), Outpayce'},records[2]]),1,
   'Previously entered Amadeus Product Owner title must map to the audited Outpayce record');
