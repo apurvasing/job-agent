@@ -54,6 +54,10 @@ async function selectSkills(page,candidates){
    },skill);
    if(present){results.alreadyPresent.push(skill);continue;}
    await input.fill(skill,{timeout:4000});
+   // Verified manually on this Workday tenant: pressing Enter after typing
+   // triggers the skill options. Do this BEFORE polling the suggestions.
+   await input.press('Enter',{timeout:3000});
+   await page.waitForTimeout(250);
    // Workday suggestions arrive asynchronously. Poll the live popup instead
    // of racing it with a fixed 350 ms sleep.
    let target=0,diagnostic=null,noItemsSeen=0;
