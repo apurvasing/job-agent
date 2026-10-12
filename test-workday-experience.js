@@ -6,6 +6,11 @@ const {experience,checkStage,SECTION_TITLES}=require('./workday-experience');
 const source=fs.readFileSync(require.resolve('./workday-experience'),'utf8');
 const dateModule=require('./workday-date-controls');
 const continueSource=fs.readFileSync(require.resolve('./workday-continue'),'utf8');
+const skillSelectorSource=fs.readFileSync(require.resolve('./workday-select-skills'),'utf8');
+assert.ok(skillSelectorSource.includes("e.labels||[]"),'Skills selector must recognize native labels');
+assert.ok(skillSelectorSource.includes("data-jobagent-skills-input"),'Skills selector must use uniquely tagged input');
+assert.ok(skillSelectorSource.includes("if(mapped.count!==1)"),'Missing skills field should stop skills stage once');
+
 assert.ok(continueSource.includes('Save and Continue BLOCKED: unanswered or invalid fields'),
  'Save and Continue must be blocked on missing or invalid fields');
 assert.ok(continueSource.includes('if(remaining.length||validation.length)'),
