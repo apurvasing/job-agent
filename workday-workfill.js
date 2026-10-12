@@ -194,7 +194,15 @@ async function fillOpenWork(page,deps,argv=[]){
   if(pandora && normalize(await page.locator(key('Company')).inputValue())==='Pandora IT Solutions Pvt Ltd')
     console.log('WORK HISTORY PRESERVED: verified Pandora legal company name');
   else await fillOne(page,'Company',record.company);
-  if(record.description)await fillOne(page,'Role Description',record.description);
+  if(record.description){
+    // A previously completed Workday description may differ from a newly
+    // tailored CV. Preserve it if this uniquely identified employer/title
+    // card is being resumed; only populate a genuinely empty description.
+    const existingDescription=await page.locator(key('Role Description')).inputValue();
+    if(normalize(existingDescription)){
+      console.log('WORK HISTORY PRESERVED: existing Role Description (different CV wording is not an identity conflict)');
+    }else await fillOne(page,'Role Description',record.description);
+  }
   if(!record.dates){
     console.log('DATES NEED REVIEW: dates cannot be parsed exactly from master CV; not guessed.');
     console.log('WORK HISTORY PARTIALLY FILLED. No Add Another, Next or Submit.');
