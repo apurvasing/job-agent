@@ -45,9 +45,12 @@ async function inspectWorkCards(page){
     if(cards.some(c=>c.root===root))continue;
     cards.push({root,titleInput:byName(root,'Job Title')[0]});
   }
-  // Never leave stale markers from an earlier script invocation.
-  document.querySelectorAll('[data-jobagent-work-entry-target]').forEach(e=>
-    e.removeAttribute('data-jobagent-work-entry-target'));
+  // Never leave stale markers or duplicate card IDs from a prior invocation.
+  document.querySelectorAll('[data-jobagent-work-entry-target],[data-jobagent-work-card]')
+    .forEach(e=>{
+      e.removeAttribute('data-jobagent-work-entry-target');
+      e.removeAttribute('data-jobagent-work-card');
+    });
   return {
     inputCount:titles.length,
     cards:cards.map((c,i)=>{
