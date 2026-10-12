@@ -7,6 +7,7 @@ const fs=require('fs'),path=require('path'),crypto=require('crypto');
 const {spawnSync}=require('child_process');
 const {chromium}=require('playwright');
 const {advanceMyInformation}=require('./workday-continue');
+const {experience}=require('./workday-experience');
 const {createJobContext,saveJobContext}=require('./job-context');
 process.chdir(__dirname);
 const CONFIG={host:'google.wd501.myworkdayjobs.com',board:'GOCJobs',
@@ -498,8 +499,8 @@ async function fill(page){
 }
 if(require.main===module) (async()=>{
   const mode=process.argv[2]||'--inspect';
-  if(!['--inspect','--verify-job','--prepare','--repair-cv','--fill','--continue'].includes(mode))
-    stop('Usage: node workday-agent.js --inspect | --verify-job | --prepare | --repair-cv | --fill | --continue [--alphabet-history=yes|no]');
+  if(!['--inspect','--verify-job','--prepare','--repair-cv','--fill','--continue','--experience'].includes(mode))
+    stop('Usage: node workday-agent.js --inspect | --verify-job | --prepare | --repair-cv | --fill | --continue | --experience [--open-work] [--upload-cv]');
   await connect(async(page,ctx)=>{
     console.log('\n=== WORKDAY '+CONFIG.req+': '+mode+' ===');
     console.log('PAGE:',new URL(page.url()).origin+new URL(page.url()).pathname);
@@ -524,6 +525,8 @@ if(require.main===module) (async()=>{
     else if(mode==='--prepare')await prepare(page,ctx);
     else if(mode==='--repair-cv')await repairFailedAudit(page,ctx);
     else if(mode==='--continue')await advanceMyInformation(page,
+      {inspect,prepared,validUrl,config:CONFIG},process.argv.slice(3));
+    else if(mode==='--experience')await experience(page,
       {inspect,prepared,validUrl,config:CONFIG},process.argv.slice(3));
     else await fill(page);
   },mode!=='--inspect');
