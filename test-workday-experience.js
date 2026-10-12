@@ -12,6 +12,10 @@ assert.ok(skillSelectorSource.includes(String.raw`/^type to add skills\s*\*?$/i`
  'Skills label matcher must accept Type to Add Skills');
 assert.ok(!skillSelectorSource.includes(String.raw`/^type to add skills\\s*\\*?$/i`),
  'Double-escaped skills regex prevents matching actual Workday field');
+assert.ok(skillSelectorSource.includes('for(let attempt=0;attempt<16;attempt++)'),
+ 'Skills suggestions need asynchronous polling before selecting');
+assert.ok(skillSelectorSource.includes('visibleSuggestions:items.map'),
+ 'Missing skills suggestions must include dropdown diagnostics');
 assert.ok(skillSelectorSource.includes("data-jobagent-skills-input"),'Skills selector must use uniquely tagged input');
 assert.ok(skillSelectorSource.includes("if(mapped.count!==1)"),'Missing skills field should stop skills stage once');
 
