@@ -85,7 +85,8 @@ async function inspect(page){
       .map(e=>(e.innerText||e.getAttribute('aria-label')||'').trim().replace(/\s+/g,' ').slice(0,95))
       .filter(Boolean);
     const body=document.body.innerText||'';
-    return {headings,buttons,fields,
+    const activeRole=headings.find(h=>/^product manager\s*[-–]/i.test(h))||'';
+    return {headings,activeRole,buttons,fields,
       closed:/job is no longer available|posting has expired|no longer accepting applications|position has been filled|job is closed/i.test(body),
       password:fields.some(f=>f.type==='password'),
       security:fields.some(f=>/otp|verification code|captcha|one.time password/i.test(f.label)),
@@ -132,6 +133,10 @@ async function prepare(page,ctx){
   if(!validUrl(page.url(),true))stop('Wrong Workday requisition.');
   const view=await inspect(page);
   if(view.closed)stop('Workday indicates the application is closed.');
+  if(view.activeRole && norm(view.activeRole)!==norm(CONFIG.title))
+    stop('WORKDAY ROLE MISMATCH: visible application='+view.activeRole+
+      ' but configured CV target='+CONFIG.title+
+      '. Do not generate/upload a CV for the wrong role. Confirm the current requisition and title.');
   // Do not spend model calls again on the same already-audited CV.
   if(fs.existsSync(manifest)){
     try {
@@ -192,6 +197,9 @@ async function fill(page){
   prepared();
   const snap=await inspect(page);
   if(snap.closed)stop('Job appears closed.');
+  if(snap.activeRole && norm(snap.activeRole)!==norm(CONFIG.title))
+    stop('WORKDAY ROLE MISMATCH: visible='+snap.activeRole+' vs CV target='+CONFIG.title+
+      '. No personal details filled. Verify job identity first.');
   if(snap.password||snap.security)
     stop('Workday login/verification is required. Complete it manually.');
   if(!/my information|personal information|contact information/i.test(snap.headings.join(' | ')))
@@ -264,8 +272,13 @@ if(require.main===module) (async()=>{
     console.log('\n=== WORKDAY '+CONFIG.req+': '+mode+' ===');
     console.log('PAGE:',new URL(page.url()).origin+new URL(page.url()).pathname);
     if(mode==='--inspect'){
+      const state=await inspect(page);
+      if(state.activeRole && norm(state.activeRole)!==norm(CONFIG.title))
+        console.log('WARNING: VISIBLE ROLE DIFFERS FROM URL/CV TARGET:',state.activeRole,
+          '| configured:',CONFIG.title,
+          '| Do not run --prepare or --fill until the requisition/title is verified.');
       console.log('READ-ONLY WORKDAY FIELD DIAGNOSTIC (no values):');
-      console.log(JSON.stringify(await inspect(page),null,2));
+      console.log(JSON.stringify(state,null,2));
       console.log('NO AI CALLS, FORM CHANGES OR SUBMISSION.');
     }else if(mode==='--prepare')await prepare(page,ctx);
     else await fill(page);
