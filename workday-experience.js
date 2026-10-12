@@ -166,7 +166,7 @@ async function uploadAuditedCV(page,manifest){
     // A single PDF-compatible file input on this verified My Experience page
     // can be used if no competing file input exists. Multiple inputs always stop.
     if(fileSlots.length===1&&!fileSlots[0].multiple &&
-       (!fileSlots[0].accept||/pdf|application\\/pdf/i.test(fileSlots[0].accept)))
+       (!fileSlots[0].accept||fileSlots[0].accept.toLowerCase().includes('pdf')))
       choices=[fileSlots[0]];
     else stop('Audited resume upload field not uniquely identified: '+
       JSON.stringify(fileSlots)+'. No file uploaded.');
