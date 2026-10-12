@@ -27,6 +27,13 @@ assert.ok(source.includes("norm(snap.activeRole)!==norm(cvManifest.roleTitle)"),
 
 assert.ok(source.includes("run('audit-cv.js')"));
 assert.ok(source.includes("read('profile.json')"));
+assert.ok(source.includes("--repair-cv"),'Workday recovery mode must be accessible');
+assert.ok(source.includes("run('repair-cv.js')"),'Workday repair must use conservative local correction');
+assert.ok(source.includes("run('audit-cv.js');"),'Workday recovery must run an independent auditor');
+assert.ok(source.includes("after.status!=='PASS'"),'Failed repair must not register a verified CV');
+assert.ok(source.includes("currentJD!==job.description"),'Must verify saved JD against live backend');
+assert.ok(source.includes("identity.confirmed"),'Must verify job identity before repair');
+
 assert.ok(!/\.click\s*\(/.test(source),'No automated click on any Workday control');
 assert.ok(!/\.setInputFiles\s*\(/.test(source),'No resume upload before explicit approval');
 console.log('PASS: JR4941 Workday URL isolation, CV-audit guards and no-submit/no-click protections.');
