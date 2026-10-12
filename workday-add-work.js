@@ -4,6 +4,7 @@
 // unrelated Add buttons, never deletes, overwrites, navigates, or submits.
 const {safeRecord,fillOpenWork}=require('./workday-workfill');
 const {matches}=require('./workday-date-controls');
+const {openEmptyWorkSection}=require('./workday-work-state');
 const norm=s=>String(s||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim().toLowerCase();
 function fail(m){throw Error(m);}
 function recordList(){
@@ -155,12 +156,35 @@ async function addNextWork(page,deps){
  await deps.checkStage(page,deps);
  const records=recordList();
  const before=await inspectWorkCards(page);
- const plan=analyzeCards(before.cards,records);
+ let plan;
+ if(!before.cards.length){
+   if(before.inputCount)
+     fail('Job Title inputs exist, but no distinct Work Experience card could be identified. No Add was clicked.');
+   // A refresh may collapse saved history OR discard unsaved input. Only
+   // reopen the first form if the Work Experience section explicitly appears
+   // empty; never infer emptiness merely from the absence of inputs.
+   await openEmptyWorkSection(page,records,deps.checkStage,deps);
+   let blank=null;
+   for(let attempt=0;attempt<8;attempt++){
+     await page.waitForTimeout(250);
+     const opened=await inspectWorkCards(page);
+     if(opened.cards.length===1 && !opened.cards[0].title && !opened.cards[0].company){
+       blank=opened.cards[0];break;
+     }
+     if(opened.cards.length>1)
+       fail('Work Experience section reopened with multiple entries; stopped to prevent duplicate records.');
+   }
+   if(!blank)fail('Empty Work Experience section opened, but a unique blank job form did not appear. No duplicate Add clicked.');
+   plan={allDone:false,nextIndex:0,lastIndex:-1,blank,recoveredAfterRefresh:true};
+ }else{
+   plan=analyzeCards(before.cards,records);
+ }
  if(plan.allDone){
    console.log('LAST AUDITED WORK RECORD IS ALREADY FILLED. Review all Workday entries.');
    return {done:true,allDone:true,lastIndex:plan.lastIndex,count:records.length};
  }
- console.log(plan.resume?'RESUMING AUDITED WORK RECORD:':'NEXT AUDITED WORK RECORD:',
+ console.log(plan.recoveredAfterRefresh?'RESTORING FIRST AUDITED WORK RECORD:':
+   plan.resume?'RESUMING AUDITED WORK RECORD:':'NEXT AUDITED WORK RECORD:',
    plan.nextIndex+1,'of',records.length,
    '|',records[plan.nextIndex].company,'|',records[plan.nextIndex].title);
  let target=plan.blank||plan.target||null;
