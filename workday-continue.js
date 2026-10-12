@@ -279,7 +279,15 @@ async function advanceMyInformation(page,deps,argv=[]){
   if((before.buttons||[]).some(b=>/^submit(?: application)?$/i.test(b)))
     fail('Final Submit visible; refuses automatic navigation.');
   await handleAlphabet(page,before,argv);
-  await handlePhoneCode(page,before);
+  try{
+    await handlePhoneCode(page,before);
+  }catch(e){
+    console.log('PHONE CODE FIELD STATE:',JSON.stringify(await phoneWidget(page).catch(
+      err=>({ready:false,error:String(err.message||err).slice(0,160)}))));
+    console.log('WORKDAY VALIDATION ERRORS:',JSON.stringify(
+      await phoneErrors(page).catch(()=>[])));
+    throw e;
+  }
   const after=await inspect(page);
   if(after.closed||!after.activeRole||
      normalize(after.activeRole)!==normalize(manifest.roleTitle)||
