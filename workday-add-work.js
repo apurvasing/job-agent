@@ -128,10 +128,13 @@ async function correctStrictTitles(page,records){
    if(await input.count()!==1)fail('Strict title input ambiguous.');
    await input.fill(target.desired,{timeout:5000});
    await input.blur();
-   if((await input.inputValue()).trim()!==target.desired)
+   // React may replace the input on blur, invalidating a temporary DOM marker.
+   // Reacquire through the same uniquely identified Work Experience card.
+   const verified=await inspectWorkCards(page);
+   const retained=verified.cards.find(x=>x.index===target.index && x.company===target.company);
+   if(!retained || norm(retained.title)!==norm(target.desired))
      fail('Strict job title correction did not persist for '+target.company);
    console.log('STRICT TITLE VERIFIED:',target.company,'=>',target.desired);
-   await input.evaluate(e=>e.removeAttribute('data-jobagent-strict-title'));
  }
 }
 function cardRecordIndex(card,records){
