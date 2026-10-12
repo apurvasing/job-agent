@@ -13,8 +13,8 @@ assert.ok(dateModule.matches('Year','2021',{month:11,year:2021}));
 const dateSource=fs.readFileSync(require.resolve('./workday-date-controls'),'utf8');
 assert.ok(dateSource.includes("label==='Year'"),'Only year receives keyboard retry');
 assert.ok(dateSource.includes('pressSequentially(numeric'), 'Older Workday years use one keyboard-entry fallback');
-assert.ok(dateSource.includes("allowPandoraStartYearRepair && label==='Year' && pos===0"),
- 'Only explicitly verified Pandora start year may be corrected');
+assert.ok(dateSource.includes('allowPandoraStartYearRepair && pos===0'),
+ 'Only explicitly verified Pandora start date may be corrected');
 assert.ok(dateSource.includes(String.raw`/^\d{4}$/`),
  'Pandora conflicting four-digit year must use a valid digit regex');
 assert.ok(!dateSource.includes(String.raw`/^\\d{4}$/`),
@@ -27,8 +27,12 @@ assert.equal(dateModule.matches('Month','October',{month:11,year:2021}),false);
 assert.equal(dateModule.matches('Year','2020',{month:11,year:2021}),false);
 assert.ok(workfillSource.includes("return chooseMonthYear(page,startOrEnd,date,repairPandora && startOrEnd==='start')"),
   'Date correction must be scoped to an identified Pandora start date');
-assert.ok(dateSource.includes("await field.pressSequentially('2010'"),
-  'Rejected Workday year fill must allow one user-style keyboard correction');
+assert.ok(dateSource.includes("const intended=label==='Month'?'1':'2010'"),
+ 'Pandora January 2010 must select both audited numeric date components');
+assert.ok(dateSource.includes("choose(page,'Month',pos,date,allowPandoraStartYearRepair)"),
+ 'Repair permission must reach the start-month selector');
+assert.ok(dateSource.includes('await field.pressSequentially(intended'),
+  'Rejected Workday month or year fill must allow user-style keyboard correction');
 assert.ok(workfillSource.includes('START DATE RETAINED VALUE:'),
   'Rejected correction must report observed and expected years');
 assert.ok(workfillSource.includes('DATE WIDGET DIAGNOSTIC:'),
