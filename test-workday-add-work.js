@@ -115,6 +115,10 @@ const experience=fs.readFileSync(require.resolve('./workday-experience'),'utf8')
 const workfill=fs.readFileSync(require.resolve('./workday-workfill'),'utf8');
 assert.ok(workfill.includes("const desiredTitle=pandora?'Software Engineer':record.title"),
  'Pandora resume must use standardized Software Engineer title');
+assert.ok(workfill.includes("WORK HISTORY PRESERVED: existing Role Description"),
+ 'Resume must not overwrite a nonempty existing role description');
+assert.ok(workfill.includes("if(normalize(existingDescription))"),
+ 'A filled description must be retained rather than compared to regenerated CV prose');
 assert.ok(workfill.includes('verifiedPandoraLegalName'),
  'Pandora verified legal company name must be preserved');
 
