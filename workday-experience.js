@@ -246,7 +246,15 @@ async function experience(page,deps,argv=[]){
       try{await openEducation(page);}
       catch(e){unresolved.push({section:'Education',reason:String(e.message||e)});}
     }
-    await inspectSkills(page);
+    const skills=await inspectSkills(page);
+    try{
+      const suggested=await require('./workday-ai-skills').suggest();
+      console.log('SKILLS READY FOR FORM MATCHING:',suggested.length,
+        '| only CV-supported candidates; no unverified skill entered.');
+      if(!skills.fields.length&&!skills.adds.length)
+        unresolved.push({section:'Skills',reason:'No uniquely mapped skills input or Add control on current page'});
+      else unresolved.push({section:'Skills',reason:'Skills UI identified; automated option selection not yet verified for this Workday tenant',candidateCount:suggested.length});
+    }catch(e){unresolved.push({section:'Skills',reason:String(e.message||e)});}
     console.log('WORKDAY SETUP:',JSON.stringify({work,resume,education:'OPEN_FOR_CV_VERIFIED_ENTRY',unresolved,submitted:false}));
     console.log('STOPPED BEFORE SAVE AND CONTINUE OR FINAL SUBMISSION.');
     return {work,resume,education:'open',unresolved,submitted:false};
