@@ -85,13 +85,15 @@ async function fillNumericSpinbutton(page,label,pos,date){
  if(!matches(label,value,date))
    return {done:false,reason:'Numeric '+label+' not retained after fill',
      attrs,retained:!!clean(value)};
- // Workday date widgets often only commit the controlled state after blur.
- // Verify again after focus moves, not just immediately after fill.
- try{await field.press('Tab',{timeout:3000});}catch{}
+ // Keep Month populated until Year is entered. Some Workday
+ // implementations validate the month/year pair together on blur.
+ if(label==='Year'){
+   try{await field.press('Tab',{timeout:3000});}catch{}
+ }
  await page.waitForTimeout(180);
  value=await field.inputValue().catch(()=>'');
  if(!matches(label,value,date))
-   return {done:false,reason:'Numeric '+label+' lost after blur',attrs};
+   return {done:false,reason:'Numeric '+label+' was not committed',attrs};
  return {done:true,method:'numeric spinbutton committed and verified'};
 }
 async function choose(page,label,pos,date){
