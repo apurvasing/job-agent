@@ -4,7 +4,7 @@ const fs=require('fs'),path=require('path'),crypto=require('crypto'),OpenAI=requ
 const {chromium}=require('playwright');
 const {loadJobContext}=require('./job-context');
 const ID='c3c800187e0b8f0101e0',PREFIX='https://careers.kula.ai/wadhwani-ai/34399-';
-const MODEL=process.env.FORM_AGENT_MODEL||'gpt-4.1-mini';
+const MODEL=process.env.FORM_AGENT_MODEL||'gpt-6-luna';
 const read=n=>JSON.parse(fs.readFileSync(path.join(__dirname,n),'utf8'));
 const schema='input,textarea,select';
 const formScan=()=>[...document.querySelectorAll('input,textarea,select')].filter(e=>e.getClientRects().length).map((e,i)=>{
