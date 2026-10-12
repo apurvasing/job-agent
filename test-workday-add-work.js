@@ -25,6 +25,18 @@ const card=(i,{blank=false,partial=false}={})=>{
 };
 const one=card(0);
 assert.equal(cardRecordIndex(one,records),0);
+assert.equal(cardRecordIndex({index:3,company:'Bare Anatomy',
+ title:'Sr. Tech & Growth Product Manager'},[
+ records[0],records[1],records[2],
+ {company:'Bare Anatomy (Onesto Labs)',title:'Sr. Tech & Growth Product Manager'}
+]),3,'Existing Bare Anatomy must match Onesto Labs CV entry');
+assert.ok(require('node:fs').readFileSync(require.resolve('./workday-add-work'),'utf8')
+ .includes("title:'Senior Product Manager'"),
+ 'SpiceJet strict title must remain Senior Product Manager');
+assert.ok(require('node:fs').readFileSync(require.resolve('./workday-add-work'),'utf8')
+ .includes("title:'Product Manager'"),
+ 'Amadeus strict title must remain Product Manager');
+
 assert.equal(cardRecordIndex({index:2,company:'SpiceJet',title:'Sr. Product Owner (Tech Product Manager)'},[
  records[0],records[1],{...records[2],company:'SpiceJet Airlines (SpiceTech)',
  title:'Sr. Product Manager (Tech Product Manager)'}]),2,
