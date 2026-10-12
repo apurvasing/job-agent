@@ -18,6 +18,17 @@ assert.ok(!validUrl('https://google.wd501.myworkdayjobs.com/en-US/OtherBoard/job
 assert.throws(()=>listingUrl('https://google.wd501.myworkdayjobs.com/en-US/GOCJobs/job/a_JR4942'));
 const source=fs.readFileSync(require.resolve('./workday-agent'),'utf8');
 assert.ok(source.includes("audit.status!=='PASS'"));
+const experienceSource=fs.readFileSync(require.resolve('./workday-experience'),'utf8');
+assert.ok(source.includes("else if(mode==='--experience')await experience(page,"),
+  'Workday command must route into experience module');
+assert.ok(experienceSource.includes("candidates.length!==1"),
+  'Never click an ambiguous Work Experience Add');
+assert.ok(experienceSource.includes("argv.includes('--upload-cv')"),
+  'Resume upload must be explicitly authorized');
+assert.ok(experienceSource.includes("checkStage(page,deps)"),
+  'Experience actions require live audited CV job-identity check');
+assert.ok(!experienceSource.includes("getByRole('button',{name:/^submit"),
+  'My Experience cannot submit applications');
 assert.ok(source.includes("backend.jobReqId===CONFIG.req"),'Requisition must come from backend');
 assert.ok(source.includes("norm(backend.title)===norm(observed.activeRole)"),'Backend title must match live form');
 assert.ok(source.includes("redirected.origin!==u.origin"),'Backend redirect origin locked');
