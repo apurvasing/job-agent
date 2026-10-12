@@ -55,7 +55,10 @@ async function inspectWorkState(page,records=[]){
       expandedInputCount:titleLabels.length,knownCvMatches,
       editOrDelete,unexpectedLines,addCount:sectionAdds.length,
       addAnotherCount:lines.filter(l=>/^add another$/i.test(l)).length,
-      compactLines:lines.slice(0,14).map(x=>x.slice(0,100))};
+      compactLines:lines.slice(0,14).map(x=>x
+        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[email]')
+        .replace(/\+?\d[\d\s\-()]{8,}\d/g,'[phone]')
+        .slice(0,100))};
   },records.map((r,i)=>({index:i,company:r.company,title:r.title})));
   return {...observed,assessment:assess(observed)};
 }
@@ -69,7 +72,9 @@ async function openEmptyWorkSection(page,recordList,checkStage,deps){
   const trigger=page.locator('[data-jobagent-reopen-work="1"]');
   if(await trigger.count()!==1||!await trigger.isVisible()||!await trigger.isEnabled())
     throw Error('Work Experience Add button changed after validation; no entry created.');
-  // Repeat the read-only state assessment just before clicking.
+  // Allow a refreshed Workday screen to finish restoring draft data.
+  // A late-appearing saved job must veto the Add click.
+  await page.waitForTimeout(450);
   const fresh=await inspectWorkState(page,recordList);
   if(!fresh.assessment.safeToOpen)
     throw Error('Work Experience state changed before reopening: '+fresh.assessment.reason);
