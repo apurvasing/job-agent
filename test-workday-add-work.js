@@ -25,6 +25,14 @@ const card=(i,{blank=false,partial=false}={})=>{
 };
 const one=card(0);
 assert.equal(cardRecordIndex(one,records),0);
+assert.ok(require('node:fs').readFileSync(require.resolve('./workday-add-work'),'utf8')
+ .includes("title:'Software Engineer'"),
+ 'Pandora standard job title must be Software Engineer');
+assert.equal(cardRecordIndex({index:5,company:'Pandora IT Solutions Pvt Ltd',
+ title:'Software Engineer'},[
+ ...records,{company:'Pandora IT Solutions',title:'Jr. Developer Software Engineer'}
+]),3,'Standardized Pandora title must remain matched to the existing CV record');
+
 assert.equal(cardRecordIndex({index:5,company:'Pandora IT Solutions Pvt Ltd',
  title:'Jr. Developer Software Engineer - (Start-UP) | SaaS'},[
  ...records,{company:'Pandora IT Solutions',title:'Jr. Developer Software Engineer'}
