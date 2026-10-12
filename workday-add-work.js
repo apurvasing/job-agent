@@ -75,7 +75,8 @@ async function inspectWorkCards(page){
 // Company aliases identify the record but NEVER justify retaining a wrong title.
 const STRICT_TITLES=[
  {cvCompany:'amadeus',workdayCompanies:['amadeus'],title:'Product Manager'},
- {cvCompany:'spicejet airlines spicetech',workdayCompanies:['spicejet','spicejet airlines spicetech'],title:'Senior Product Manager'}
+ {cvCompany:'spicejet airlines spicetech',workdayCompanies:['spicejet','spicejet airlines spicetech'],title:'Senior Product Manager'},
+ {cvCompany:'bare anatomy onesto labs',workdayCompanies:['bare anatomy','bare anatomy onesto labs'],title:'Product Manager'}
 ];
 function strictTitleFor(record){
  return STRICT_TITLES.find(x=>norm(record.company)===x.cvCompany)?.title||null;
@@ -87,8 +88,10 @@ function identityMatch(card,record){
    const allowed=rule.cvCompany==='amadeus'
     ?['product owner tech transaction','product manager tech transaction outpayce',
       'product manager']
-    :['sr product owner tech product manager','sr product manager tech product manager',
-      'senior product manager'];
+    :rule.cvCompany==='spicejet airlines spicetech'
+      ?['sr product owner tech product manager','sr product manager tech product manager',
+        'senior product manager']
+      :['sr tech growth product manager','product manager'];
    return allowed.includes(norm(card.title));
  }
  return norm(card.company)===norm(record.company)&&norm(card.title)===norm(record.title)||
