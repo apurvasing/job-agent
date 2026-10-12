@@ -24,8 +24,18 @@ assert.ok(source.includes("candidates.length!==1"),'Ambiguous Add buttons must s
 assert.ok(source.includes("await trigger.click"),'Only scoped Add may open');
 assert.ok(source.includes("argv.includes('--upload-cv')"),'CV upload requires explicit flag');
 assert.ok(source.includes("const manifest=prepared()"),'Requires approved CV');
-assert.ok(source.includes("fileSlots.filter(x=>x.associated&&!x.multiple)"),
-  'CV upload requires uniquely associated file input');
+assert.ok(source.includes("fileSlots.filter(x=>x.associated)"),
+  'Workday Resume/CV upload must accept multiple=true file inputs');
+assert.ok(source.includes("fileSlots.length===1"),
+  'Unassociated file input fallback must require exactly one slot');
+assert.ok(source.includes("header.toString()!=='%PDF-'"),
+  'CV upload must validate real PDF signature');
+assert.ok(source.includes("item.setInputFiles([pdf]"),
+  'Hidden multi-file input must receive exactly one verified PDF');
+assert.ok(source.includes("argv.includes('--open-education')"),
+  'Education form opener must be reachable');
+assert.ok(source.includes("candidates=before.adds.filter(a=>a.section==='education')"),
+  'Education Add must be scoped to Education section');
 assert.ok(source.includes("if(!proof.fileSelected&&!proof.listedInPage)"),
   'Do not report upload without filename proof');
 assert.ok(!source.includes("getByRole('button',{name:/^submit"),
