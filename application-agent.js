@@ -402,6 +402,20 @@ async function run(){
     const phoneCode=await require('./ai-form-fields').selectPhoneCode(page,profile).catch(e=>({status:'unavailable',reason:String(e.message||e).split('\n')[0]}));
     console.log('COUNTRY CODE REVIEW:',JSON.stringify(phoneCode));
   }
+  if(stage==='experience'){
+    const module=require('./experience-audit');
+    const inspected=await module.inspectExperience(page);
+    const cvCheck=module.auditedCV(BASE,identity,state);
+    console.log('EXPERIENCE AND EDUCATION REVIEW:',JSON.stringify({
+      job:identity.marker,cvReady:cvCheck.valid,cvReason:cvCheck.reason||null,
+      visibleHeadings:inspected.headers,controls:inspected.controls,
+      educationRecords:cvCheck.valid?cvCheck.cv.education?.length||0:null,
+      workRecords:cvCheck.valid?cvCheck.cv.experience?.length||cvCheck.cv.workExperience?.length||0:null,
+      filled:false,submitted:false
+    }));
+    if(!cvCheck.valid)
+      console.log('STOPPED: No job-specific audited Nike CV; never reuse GOC experience or education.');
+  }
   const verified=await snapshot(page);
   const unresolved=verified.fields.filter(f=>f.required&&!f.filled).map(f=>f.label||f.automation);
   console.log('STAGE REVIEW:',JSON.stringify({
