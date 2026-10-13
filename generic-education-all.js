@@ -131,7 +131,7 @@ async function fillEducation(page,prepared){
    const choices=[];
    for(let j=0;j<await degreeButtons.count();j++){
     const b=degreeButtons.nth(j);
-    if(await b.evaluate(e=>[...(e.labels||[])].some(l=>/^Degree\\s*\\*?$/i.test(l.innerText.trim()))))
+    if(await b.evaluate(e=>[...(e.labels||[])].some(l=>/^Degree\s*\*?$/i.test(l.innerText.trim()))))
       choices.push(b);
    }
    if(choices.length===1){
@@ -148,8 +148,8 @@ async function fillEducation(page,prepared){
       document.querySelectorAll('[data-jobagent-edu-degree-choice]').forEach(e=>e.removeAttribute('data-jobagent-edu-degree-choice'));
       return els.map((e,i)=>({i,text:(e.innerText||'').trim()})).filter(x=>x.text);
      });
-     const aliases=/\\b(B\\.?Tech|Bachelor)/i.test(r.degree)?
-      ['Bachelor of Technology','B.Tech','Bachelors','Bachelor']: /\\b(MBA|Masters?|Master)/i.test(r.degree)?
+     const aliases=/\b(B\.?Tech|Bachelor)/i.test(r.degree)?
+      ['Bachelor of Technology','B.Tech','Bachelors','Bachelor']: /\b(MBA|Masters?|Master)/i.test(r.degree)?
       ['Master of Business Administration','MBA','Masters','Master']: [r.degree];
      const matches=options.filter(x=>aliases.some(a=>norm(a)===norm(x.text)));
      if(matches.length===1){
@@ -177,7 +177,8 @@ async function fillEducation(page,prepared){
      majorField:major?'found':'not present in this Workday form',
      schoolSelection:'typed; catalog commitment not verified',
      yearValuesRetained:yearStates});
-   break; // Do not add another card before the first catalog controls are verified.
+   if(!degreeSelection || /not uniquely|no unique|select one/i.test(degreeSelection))break;
+   // Proceed to the next education record only after a degree is confirmed.
   }catch(e){results.push({index:i+1,status:'partial',reason:String(e.message||e).slice(0,150)});break;}
  }
  return {status:'partial',records:results,submitted:false};
