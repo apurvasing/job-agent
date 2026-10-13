@@ -34,10 +34,12 @@ async function fillFirstRecord(page,prepared){
      [...(e.labels||[])].some(l=>/^Job Title\s*\*?$/i.test(t(l))));
    return {matches:matches.length,open:open.length};
  });
- if(discovery.open>0)return {status:'blocked',reason:'Existing Work Experience editor detected; manual reconciliation required'};
- if(discovery.matches!==1)return {status:'blocked',reason:'Work Experience Add not uniquely identified',discovery};
- await page.locator('[data-jobagent-generic-work-add="yes"]').click({timeout:6000});
- await page.waitForTimeout(300);
+ if(discovery.open>1)return {status:'blocked',reason:'Multiple existing Work Experience editors; cannot identify record'};
+ if(discovery.open===0){
+   if(discovery.matches!==1)return {status:'blocked',reason:'Work Experience Add not uniquely identified',discovery};
+   await page.locator('[data-jobagent-generic-work-add="yes"]').click({timeout:6000});
+   await page.waitForTimeout(300);
+ }
  const fields=await mapWorkForm(page,false);
  for(const name of ['Job Title','Company','Role Description','I currently work here'])
    if(fields[name]?.count!==1)return {status:'partial',reason:'Opened work editor but '+name+' field not unique',fields};
