@@ -103,13 +103,13 @@ async function run(page,base,identity,state,save){
   const r=current.root,inputs=await fields(r),filled=[],unresolved=[];
   for(const f of inputs){
    if(f.type==='file'||f.type==='checkbox'||f.type==='radio'||f.type==='select-one')continue;
-   const key=norm(f.label).replace(/\s*\\*$/,'');
+   const key=norm(f.label).replace(/\s*\*$/,'');
    const val=person[key];
    if(!val){if(f.required&&!f.value)unresolved.push(f.label||'Unlabelled required field');continue;}
    if(f.value){
-    const digits=x=>String(x||'').replace(/\\D/g,'');
+    const digits=x=>String(x||'').replace(/\D/g,'');
     const phone=/phone|mobile/i.test(f.label);
-    const equivalent=phone?(digits(f.value)===digits(val)||digits(f.value).endsWith(digits(val))):norm(f.value)===norm(val);
+    const equivalent=phone?(digits(f.value).length>=10&&digits(val).length>=10&&digits(f.value).slice(-10)===digits(val).slice(-10)):norm(f.value)===norm(val);
     if(!equivalent)unresolved.push('Conflicting '+f.label);
     continue;
    }
