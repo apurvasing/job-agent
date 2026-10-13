@@ -26,6 +26,8 @@ async function fillAI(page,profile){
  for(const m of Array.isArray(parsed.matches)?parsed.matches:[]){
   const field=fields.find(f=>f.i===m.i);
   if(!field||field.filled||used.has(m.i)||!Object.hasOwn(facts,m.fact))continue;
+  if(/country|territory|dial|calling|phone code|extension|otp|verification/i.test(field.label))continue;
+  if(m.fact==='phone'&&!/phone|mobile|contact number/i.test(field.label))continue;
   used.add(m.i);
   // Resolve against tagged, live DOM; never trust model-generated selectors.
   const selector=page.locator('[data-jobagent-ai-input="'+m.i+'"]');
