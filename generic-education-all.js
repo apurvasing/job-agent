@@ -127,7 +127,10 @@ async function fillEducation(page,prepared){
    // Select only an unambiguous exact degree option. Avoid guessing
    // that an MBA equals a similarly named Workday catalog qualification.
    let degreeSelection='not uniquely available';
-   const degreeButtons=root.locator('button:visible');
+   // The minimal School input ancestor does not necessarily contain the
+   // sibling Degree dropdown. Use page-wide only when there is one open
+   // Education editor, and match the explicit Degree label.
+   const degreeButtons=page.locator('button:visible');
    const choices=[];
    for(let j=0;j<await degreeButtons.count();j++){
     const b=degreeButtons.nth(j);
@@ -139,7 +142,7 @@ async function fillEducation(page,prepared){
    }
    // Some Workday select buttons have no linked <label>; use the sole
    // Select One button only within this verified Education card.
-   if(choices.length===0){
+   if(choices.length===0 && (await inspect(page)).cards.length===1){
      for(let j=0;j<await degreeButtons.count();j++){
        const b=degreeButtons.nth(j);
        if(/^Select One$/i.test((await b.innerText()).trim()))choices.push(b);
