@@ -370,7 +370,10 @@ async function run(){
     return;
   }
   if(stage==='information'){
-    const personal=await fillPersonal(page,loadProfile());
+    const profile=loadProfile();
+    const personal=process.env.OPENAI_API_KEY
+      ?await require('./ai-form-fields').fillAI(page,profile)
+      :await fillPersonal(page,profile);
     console.log('PERSONAL FIELD RESULTS:',JSON.stringify(personal));
   }
   const verified=await snapshot(page);
