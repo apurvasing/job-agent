@@ -12,7 +12,7 @@ async function fillAI(page,profile){
  const fields=await page.evaluate(()=>{
   const visible=e=>!!e.getClientRects().length;
   const elems=[...document.querySelectorAll('input')].filter(e=>visible(e)&&['text','email','tel'].includes(e.type)&&!e.disabled);
-  return elems.map((e,i)=>({i,label:[...(e.labels||[])].map(x=>x.innerText.trim()).join(' ')||e.getAttribute('aria-label')||'',type:e.type,filled:!!e.value}));
+  return elems.map((e,i)=>{e.setAttribute('data-jobagent-ai-input',String(i));return {i,label:[...(e.labels||[])].map(x=>x.innerText.trim()).join(' ')||e.getAttribute('aria-label')||'',type:e.type,filled:!!e.value};});
  });
  if(!process.env.OPENAI_API_KEY)return {filled:[],skipped:'OPENAI_API_KEY absent'};
  const result=await new OpenAI({apiKey:process.env.OPENAI_API_KEY}).responses.create({
@@ -27,9 +27,9 @@ async function fillAI(page,profile){
   const field=fields.find(f=>f.i===m.i);
   if(!field||field.filled||used.has(m.i)||!Object.hasOwn(facts,m.fact))continue;
   used.add(m.i);
-  const input=page.locator('input').filter({visible:true});
-  // Resolve against live DOM; never trust model-generated selectors.
-  const selector=page.locator('input').nth(m.i);
+  // Resolve against tagged, live DOM; never trust model-generated selectors.
+  const selector=page.locator('[data-jobagent-ai-input="'+m.i+'"]');
+  if(await selector.count()!==1){unresolved.push(field.label);continue;}
   const current=await selector.evaluate(e=>({
    label:[...(e.labels||[])].map(x=>x.innerText.trim()).join(' ')||e.getAttribute('aria-label')||'',
    value:e.value,visible:!!e.getClientRects().length,type:e.type
