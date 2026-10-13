@@ -9,6 +9,16 @@ async function fillAI(page,profile){
   const key=aliases.find(a=>tidy(profile[a]));
   if(key)facts[k]=tidy(profile[key]);
  }
+ // Address facts must exist in the saved profile; AI never invents them.
+ const address=profile.address&&typeof profile.address==='object'?profile.address:{};
+ for(const [name,keys] of Object.entries({
+  address:['line1','addressLine1','street'],city:['city'],
+  postalCode:['postalCode','zip','pincode']
+ })){
+  if(facts[name])continue;
+  const key=keys.find(k=>typeof address[k]==='string'&&address[k].trim());
+  if(key)facts[name]=address[key].trim();
+ }
  const fields=await page.evaluate(()=>{
   const visible=e=>!!e.getClientRects().length;
   const elems=[...document.querySelectorAll('input')].filter(e=>visible(e)&&['text','email','tel'].includes(e.type)&&!e.disabled);
@@ -48,6 +58,7 @@ async function fillAI(page,profile){
   await selector.fill(facts[m.fact],{timeout:3500});
   if(await selector.inputValue()===facts[m.fact])filled.push({label:field.label,fact:m.fact});
  }
- return {filled,unresolved};
+ return {filled,unresolved,model:process.env.FORM_AGENT_MODEL||'gpt-6-luna',factsAvailable:Object.keys(facts)};
 }
+
 module.exports={fillAI};
