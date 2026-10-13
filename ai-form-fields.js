@@ -61,4 +61,40 @@ async function fillAI(page,profile){
  return {filled,unresolved,model:process.env.FORM_AGENT_MODEL||'gpt-6-luna',factsAvailable:Object.keys(facts)};
 }
 
-module.exports={fillAI};
+
+async function selectPhoneCode(page,profile){
+ const country=String(profile.country||profile.address?.country||'').trim();
+ if(!country)return {status:'missing-verified-country'};
+ const probe=await page.evaluate(()=>{
+   const vis=e=>!!e.getClientRects().length;
+   const label=e=>[...(e.labels||[])].map(l=>l.textContent).join(' ')||e.getAttribute('aria-label')||'';
+   const items=[...document.querySelectorAll('button,[role="combobox"],select')].filter(vis);
+   const matching=items.filter(e=>/country.*territory phone code/i.test(label(e)));
+   document.querySelectorAll('[data-jobagent-phone-code]').forEach(e=>e.removeAttribute('data-jobagent-phone-code'));
+   if(matching.length===1)matching[0].setAttribute('data-jobagent-phone-code','1');
+   return {count:matching.length,existing:matching.map(e=>String(e.innerText||'').trim())};
+ });
+ if(probe.count!==1)return {status:'control-not-unique',count:probe.count};
+ const dropdown=page.locator('[data-jobagent-phone-code="1"]');
+ if(probe.existing[0] && /\+\d/.test(probe.existing[0]))
+   return {status:'already-chosen',value:probe.existing[0]};
+ await dropdown.click({timeout:4000});
+ const matches=await page.evaluate(expected=>{
+   const vis=e=>!!e.getClientRects().length;
+   const choices=[...document.querySelectorAll('[role="option"],[role="menuitem"],[data-automation-id*="promptOption"]')]
+     .filter(vis);
+   const selected=choices.filter(e=>String(e.innerText||'').toLowerCase().includes(expected.toLowerCase()));
+   document.querySelectorAll('[data-jobagent-phone-choice]').forEach(e=>e.removeAttribute('data-jobagent-phone-choice'));
+   if(selected.length===1)selected[0].setAttribute('data-jobagent-phone-choice','1');
+   return {count:selected.length,options:choices.length};
+ },country);
+ if(matches.count!==1){
+   await dropdown.press('Escape').catch(()=>{});
+   return {status:'country-not-unique',country,matches};
+ }
+ await page.locator('[data-jobagent-phone-choice="1"]').click({timeout:4000});
+ const selected=await dropdown.innerText().catch(()=> '');
+ return {status:selected.toLowerCase().includes(country.toLowerCase())?'selected':'not-verified',
+   country,display:selected.slice(0,80)};
+}
+module.exports={fillAI,selectPhoneCode};
