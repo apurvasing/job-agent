@@ -72,7 +72,7 @@ async function run(page,base,identity,state,save){
  const heading=await root.innerText();
  if(/application submitted|application sent/i.test(heading))return {status:'blocked',reason:'Already submitted'};
  console.log('EASY APPLY MODAL VERIFIED:',JSON.stringify({jobId:identity.marker,heading:heading.slice(0,100)}));
- const dialogEmployer=heading.match(/^Apply to\\s+([^\\n]+)/i)?.[1]?.trim()||'';
+ const dialogEmployer=heading.match(/^Apply to\s+([^\r\n]+)/im)?.[1]?.trim()||'';
  if(!state.employer && dialogEmployer){state.employer=dialogEmployer;save();}
  if(!state.employer)return {status:'blocked',reason:'Employer identity not verified'};
  const suffix=' | '+state.employer;
