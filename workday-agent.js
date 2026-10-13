@@ -43,7 +43,8 @@ function run(name){
     stop(name+' failed; Workday application not continued.');
 }
 async function connect(fn,requiresJob){
-  const browser=await chromium.connectOverCDP(CDP);
+  // Avoid Browser.setDownloadBehavior on Chrome builds that reject context management.
+  const browser=await chromium.connectOverCDP(CDP,{noDefaults:true});
   try{
     const ctx=browser.contexts()[0];
     if(!ctx)stop('No automation Chrome context on port 9222.');
