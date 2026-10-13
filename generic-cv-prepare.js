@@ -5,7 +5,7 @@ const canon=s=>String(s||'').replace(/\s+/g,' ').trim();
 function prepareForJob(base,identity,state){
  if(!state.jobDescription||state.jobDescription.length<250)
    return {valid:false,reason:'Verified source JD is missing'};
- const req=identity.marker.match(/(?:R-\d+|JR\d+)$/i)?.[0];
+ const req=identity.marker.match(/(?:R-\d+|JR\d+)$/i)?.[0]||(identity.platform==='linkedin-listing'&&/^\d+$/.test(identity.marker)?'LI-'+identity.marker:null);
  const title=canon(state.detectedTitle);
  const company=canon(state.employer||identity.host.split('.')[0]);
  if(!req||!title||!company)return {valid:false,reason:'Missing exact job identity'};
