@@ -4,6 +4,16 @@ const fs=require('node:fs'),path=require('node:path');
 const {prepareForJob}=require('./generic-cv-prepare');
 const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const pause=p=>p.waitForTimeout(550);
+async function humanHandoff(unresolved){
+ if(!process.stdin.isTTY)return false;
+ const readline=require('node:readline/promises');
+ const rl=readline.createInterface({input:process.stdin,output:process.stdout});
+ try{
+  console.log('\\nHUMAN HANDOFF — fill these fields in Chrome:',JSON.stringify(unresolved));
+  const answer=await rl.question('After filling the fields, press ENTER to resume (type stop to quit): ');
+  return !/^(stop|quit|exit)$/i.test(answer.trim());
+ }finally{rl.close();}
+}
 async function modal(page){
  const dialogs=page.locator('dialog[open]:visible,[role="dialog"]:visible,.jobs-easy-apply-modal:visible');
  const n=await dialogs.count();
@@ -97,6 +107,7 @@ async function run(page,base,identity,state,save){
   'last name':String(profile.fullName||'').split(' ').slice(1).join(' ')
  };
  // Never auto-answer screening questions/EEO questions from an inferred value.
+ let handoffs=0;
  for(let step=0;step<8;step++){
   const current=await modal(page);
   if(!current.root){result.reason='Modal closed unexpectedly';break;}
@@ -210,7 +221,20 @@ async function run(page,base,identity,state,save){
   result.steps.push({step:step+1,filled,unresolved,upload,buttons:labels.map(x=>x.trim()).filter(Boolean).slice(-12)});
   // Stop before final Review and Submit, Submit application, or unknown steps.
   const safe=labels.filter(x=>/^(Next|Continue)$/i.test(x.trim()));
-  if(unresolved.length||safe.length!==1){result.reason=unresolved.length?'Unresolved required fields':'No unique intermediate Next/Continue';break;}
+  if(unresolved.length){
+   if(handoffs<3 && await humanHandoff(unresolved)){
+    handoffs++;
+    // Reinspect the same live modal after human changes; never navigate
+    // blindly or reuse stale field state. Do not require a new process.
+    result.steps.pop();
+    step--;
+    await pause(page);
+    continue;
+   }
+   result.reason='Unresolved required fields';
+   break;
+  }
+  if(safe.length!==1){result.reason='No unique intermediate Next/Continue';break;}
   const next=r.getByRole('button',{name:/^(Next|Continue)$/i});
   if(await next.count()!==1||!await next.isEnabled()){result.reason='Next not uniquely enabled';break;}
   await pause(page);await next.click({timeout:7000});await page.waitForTimeout(850);
