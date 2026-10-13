@@ -259,8 +259,10 @@ async function experience(page,deps,argv=[]){
       try{await openEducation(page);educationStatus='open-unverified';}
       catch(e){unresolved.push({section:'Education',reason:String(e.message||e)});}
     }
+    let educationDiscovery=null;
     try{
       const education=await require('./workday-education-fill').fillEducation(page);
+      educationDiscovery=education.discovery||null;
       if(education.unresolved.length)
         unresolved.push({section:'Education',reason:'Education fields require verification',details:education.unresolved});
     }catch(e){
@@ -279,7 +281,8 @@ async function experience(page,deps,argv=[]){
           unresolved.push({section:'Skills',reason:'Some skills could not be uniquely added and verified',details:selected.unresolved});
       }
     }catch(e){unresolved.push({section:'Skills',reason:String(e.message||e)});}
-    console.log('WORKDAY SETUP:',JSON.stringify({work,resume,education:educationStatus,unresolved,navigationAllowed:false,submitted:false}));
+    if(educationDiscovery)console.log('EDUCATION DIAGNOSTIC SUMMARY:',JSON.stringify(educationDiscovery));
+    console.log('WORKDAY SETUP:',JSON.stringify({work,resume,education:educationStatus,educationDiscovery,unresolved,navigationAllowed:false,submitted:false}));
     console.log('STOPPED BEFORE SAVE AND CONTINUE OR FINAL SUBMISSION.');
     return {work,resume,education:educationStatus,unresolved,navigationAllowed:false,submitted:false};
   }
