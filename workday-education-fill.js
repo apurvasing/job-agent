@@ -159,7 +159,9 @@ async function fillEducation(page){
            // Enter triggers options in this tenant. Select only ONE exact
            // candidate, never a similar institution.
            let selected=false,options=[];
-           if(ui.searchBox){
+           // Do not repeatedly reopen a Workday search when the previously
+           // entered university is already awaiting catalog resolution.
+           if(ui.searchBox && !before.trim()){
              await input.press('Enter',{timeout:2500}).catch(()=>{});
              for(let retry=0;retry<10;retry++){
                const found=await page.evaluate(expected=>{
@@ -199,7 +201,8 @@ async function fillEducation(page){
            }
            // Report for review until positive selected state is found.
            results.unresolved.push({education:index+1,field:label,
-             reason:selected?'Exact university suggestion clicked; persisted selection not verified':'University suggestion unavailable or ambiguous',
+             reason:selected?'Exact university suggestion clicked; persisted selection not verified':
+               'University catalog selection unavailable or not confirmed; search text preserved',
              searchBox:ui.searchBox,options,commitment});
          }else results.filled.push({education:index+1,field:label});
        }
