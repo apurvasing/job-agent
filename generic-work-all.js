@@ -14,11 +14,13 @@ async function cards(page){
   for(const input of titles){
    let root;
    for(let p=input.parentElement,n=0;p&&n<16;p=p.parentElement,n++){
-    const els=[...p.querySelectorAll('input')].filter(vis);
+    const els=[...p.querySelectorAll('input,textarea')].filter(vis);
     if(els.filter(e=>/^Job Title$/i.test(lab(e))).length!==1)continue;
     if(els.filter(e=>/^Company$/i.test(lab(e))).length!==1)continue;
-    if(els.filter(e=>/^Month$/i.test(lab(e))).length!==2)continue;
-    if(els.filter(e=>/^Year$/i.test(lab(e))).length!==2)continue;
+    // Current employment hides To month/year. Never insist on two pairs.
+    const month=els.filter(e=>/^Month$/i.test(lab(e)));
+    const year=els.filter(e=>/^Year$/i.test(lab(e)));
+    if(month.length<1||month.length>2||year.length!==month.length)continue;
     root=p;break;
    }
    if(root&&!all.includes(root))all.push(root);
@@ -32,7 +34,8 @@ async function cards(page){
     return {i,title:get('Job Title')?.value||'',company:get('Company')?.value||'',
       location:get('Location')?.value||'',startMonth:month[0]?.value||'',startYear:year[0]?.value||'',
       endMonth:month[1]?.value||'',endYear:year[1]?.value||'',
-      description:!!(get('Role Description')?.value||'').trim()};
+      description:!!(get('Role Description')?.value||'').trim(),
+      current:!!get('I currently work here')?.checked};
   });
  });
 }
