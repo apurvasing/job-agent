@@ -182,11 +182,25 @@ async function fillEducation(page){
                await page.waitForTimeout(250);
              }
            }
-           // A clicked suggestion is still not proof of a committed school.
-           // Report for review until a distinct selected-moniker UI is found.
+           // A clicked suggestion is not proof. Inspect only this
+           // Education card for a committed moniker after selection.
+           const commitment=await root.evaluate((cardElement,expected)=>{
+             const n=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+             const search=cardElement.querySelector('input[data-automation-id="searchBox"]');
+             const monikers=[...cardElement.querySelectorAll(
+               '[data-automation-id*="moniker"],[data-automation-id*="selected"],[data-automation-id*="pill"]')]
+               .filter(e=>!search?.contains(e));
+             return {matched:monikers.some(e=>n(e.innerText)===n(expected)),
+               monikerCount:monikers.length,searchValue:search?.value||''};
+           },value).catch(()=>({matched:false,reason:'Card changed during selection'}));
+           if(commitment.matched){
+             results.filled.push({education:index+1,field:label,method:'selected Workday moniker'});
+             continue;
+           }
+           // Report for review until positive selected state is found.
            results.unresolved.push({education:index+1,field:label,
              reason:selected?'Exact university suggestion clicked; persisted selection not verified':'University suggestion unavailable or ambiguous',
-             searchBox:ui.searchBox,options});
+             searchBox:ui.searchBox,options,commitment});
          }else results.filled.push({education:index+1,field:label});
        }
        else results.unresolved.push({education:index+1,field:label,reason:'Field value not retained'});
