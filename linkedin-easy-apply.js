@@ -72,7 +72,13 @@ async function run(page,base,identity,state,save){
  const heading=await root.innerText();
  if(/application submitted|application sent/i.test(heading))return {status:'blocked',reason:'Already submitted'};
  console.log('EASY APPLY MODAL VERIFIED:',JSON.stringify({jobId:identity.marker,heading:heading.slice(0,100)}));
- const prepared=prepareForJob(base,identity,{...state,sourceUrl:state.sourceUrl,detectedTitle:state.detectedTitle,employer:state.employer});
+ const dialogEmployer=heading.match(/^Apply to\\s+([^\\n]+)/i)?.[1]?.trim()||'';
+ if(!state.employer && dialogEmployer){state.employer=dialogEmployer;save();}
+ if(!state.employer)return {status:'blocked',reason:'Employer identity not verified'};
+ const suffix=' | '+state.employer;
+ const roleTitle=String(state.detectedTitle||'').endsWith(suffix)?
+   String(state.detectedTitle).slice(0,-suffix.length).trim():state.detectedTitle;
+ const prepared=prepareForJob(base,identity,{...state,detectedTitle:roleTitle,employer:state.employer});
  console.log('LINKEDIN CV PREPARATION:',JSON.stringify({ready:prepared.valid,reason:prepared.reason||null,diagnostic:prepared.diagnostic||null,pdf:prepared.pdf||null}));
  const cvResult={ready:prepared.valid,reason:prepared.reason||null,pdf:prepared.valid?path.basename(prepared.pdf):null};
  const result={status:'partial',jobId:identity.marker,title:state.detectedTitle,company:state.employer,
