@@ -7,6 +7,11 @@ const source=fs.readFileSync(require.resolve('./workday-experience'),'utf8');
 const dateModule=require('./workday-date-controls');
 const continueSource=fs.readFileSync(require.resolve('./workday-continue'),'utf8');
 const skillSelectorSource=fs.readFileSync(require.resolve('./workday-select-skills'),'utf8');
+assert.ok(skillSelectorSource.includes('[data-automation-id="multiSelectContainer"]'),
+ 'Selected Workday skills must be inspected in the actual multiselect');
+assert.ok(skillSelectorSource.includes("tokens.includes(n(name))"),
+ 'Skill proof must match exact visible selected names');
+
 assert.ok(skillSelectorSource.includes('const leaves=exact.filter('),
  'Nested duplicate skill matches must collapse into one option');
 assert.ok(skillSelectorSource.includes('rawMatches:exact.length'),
