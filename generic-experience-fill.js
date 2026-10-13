@@ -40,6 +40,19 @@ async function fillFirstRecord(page,prepared){
    await page.locator('[data-jobagent-generic-work-add="yes"]').click({timeout:6000});
    await page.waitForTimeout(300);
  }
+ // Workday mounts editor controls asynchronously after Add. Wait for the
+ // actual labelled input rather than assuming 300ms is enough.
+ try{
+   await page.waitForFunction(()=>[...document.querySelectorAll('input')].some(e=>
+     e.getClientRects().length && [...(e.labels||[])].some(l=>
+       /^Job Title\\s*\\*?$/i.test((l.innerText||'').trim()))),null,{timeout:12000});
+ }catch{
+   return {status:'partial',reason:'Workday did not render a labelled Job Title input within 12s',
+     diagnostic:await page.evaluate(()=>({
+       visibleInputs:[...document.querySelectorAll('input')].filter(e=>e.getClientRects().length).length,
+       headings:[...document.querySelectorAll('h2,h3,h4')].filter(e=>e.getClientRects().length).map(e=>e.innerText.trim()).slice(0,12)
+     }))};
+ }
  const fields=await mapWorkForm(page,false);
  for(const name of ['Job Title','Company','Role Description','I currently work here'])
    if(fields[name]?.count!==1)return {status:'partial',reason:'Opened work editor but '+name+' field not unique',fields};
