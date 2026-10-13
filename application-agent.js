@@ -430,9 +430,15 @@ async function run(){
     else {
       const entry=await require('./generic-work-all').fillAllWork(page,prepared);
       console.log('WORK EXPERIENCE ENTRY:',JSON.stringify(entry));
-      if(entry.status==='filled' && entry.completed===prepared.cv.experience.length){
-        console.log('EDUCATION DEFERRED: Workday education catalog selectors still need safe validation.');
-      }else console.log('EDUCATION DEFERRED: incomplete or unverified work records.');
+      // Upload is independent of outstanding work/education fields.
+      const cvUpload=await require('./generic-cv-upload').upload(page,prepared);
+      console.log('CV ATTACHMENT REVIEW:',JSON.stringify(cvUpload));
+      try{
+        const edu=await require('./generic-education-all').fillEducation(page,prepared);
+        console.log('EDUCATION ENTRY:',JSON.stringify(edu));
+      }catch(e){
+        console.log('EDUCATION ENTRY:',JSON.stringify({status:'blocked',reason:String(e.message||e).slice(0,200)}));
+      }
       console.log('No navigation or submission.');
     }
   }
