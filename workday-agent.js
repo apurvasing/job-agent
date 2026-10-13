@@ -50,25 +50,34 @@ async function connect(fn,requiresJob){
     if(!ctx)stop('No automation Chrome context on port 9222.');
     const page=ctx.pages().filter(p=>!p.isClosed()&&validUrl(p.url(),requiresJob)).at(-1);
     if(!page && ['--apply','--easy-apply'].includes(process.argv[2])){
-      const workday=ctx.pages().filter(p=>{
-        if(p.isClosed())return false;
-        try{
-          const u=new URL(p.url());
-          return u.protocol==='https:' && u.hostname.endsWith('.myworkdayjobs.com') &&
-            u.pathname.includes('/job/');
-        }catch{return false;}
+      // Report ALL browser tabs before making assumptions about the ATS.
+      // Strip queries/fragments to avoid logging session tokens.
+      const tabs=ctx.pages().filter(p=>!p.isClosed()).map((p,index)=>{
+        try{const u=new URL(p.url());return {index,host:u.hostname,
+          path:u.pathname.slice(0,240),title:'',url:p.url()};}
+        catch{return {index,host:'unrecognized',path:'',title:'',url:''};}
       });
-      if(workday.length===1){
-        const candidate=workday[0];
+      const candidates=tabs.filter(t=>t.host && (
+        /myworkdayjobs\\.com$/.test(t.host) ||
+        /workday|greenhouse|lever|smartrecruiters|icims|ashbyhq|successfactors|oraclecloud|taleo/i.test(t.host)));
+      console.log('APPLICATION BROWSER DIAGNOSTIC:',JSON.stringify({
+        accessibleTabs:tabs.map(({index,host,path})=>({index,host,path})),
+        candidateIndices:candidates.map(t=>t.index)
+      },null,2));
+      if(candidates.length===1){
+        const candidate=ctx.pages().filter(p=>!p.isClosed())[candidates[0].index];
         const snapshot=await inspect(candidate);
-        console.log('NEW WORKDAY JOB DISCOVERED:',JSON.stringify({
-          url:candidate.url(),headings:snapshot.headings,
-          stage:snapshot.view||'unrecognized',requiredPending:snapshot.requiredPending,
-          configured:false,submitted:false
+        console.log('NEW APPLICATION DISCOVERED:',JSON.stringify({
+          host:candidates[0].host,path:candidates[0].path,
+          headings:snapshot.headings,stage:snapshot.view||'unrecognized',
+          requiredPending:snapshot.requiredPending,configured:false,
+          submitted:false
         },null,2));
-        stop('New job discovered, but its identity and job-specific CV are not yet verified. No form changes. Share NEW WORKDAY JOB DISCOVERED output.');
+        stop('New application detected; generic job identity and CV mapping are not implemented. No form changes.');
       }
-      stop('Found '+workday.length+' new Workday job tabs; leave only the target Workday job tab open.');
+      stop(candidates.length===0 ?
+        'No supported ATS tab is visible in Chrome on port 9222. Check APPLICATION BROWSER DIAGNOSTIC and open the application in that Chrome window.' :
+        'Multiple ATS tabs are visible; close unrelated application tabs and rerun. No form changes.');
     }
     if(!page)stop('Open the Google Operations Center JR4941 Workday URL in automation Chrome first.');
     return await fn(page,ctx);
