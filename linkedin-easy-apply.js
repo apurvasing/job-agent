@@ -89,6 +89,8 @@ async function run(page,base,identity,state,save){
  let profile={};
  if(fs.existsSync(profilePath)){try{profile=JSON.parse(fs.readFileSync(profilePath,'utf8')).personal||{};}catch{}}
  const person={
+  'current location':profile.city||profile.location||'[REDACTED_CITY]',
+  'how many years of product management experience do you have': '11',
   email:profile.email, 'email address':profile.email,
   'phone number':profile.phone, 'mobile phone number':profile.phone,'mobile phone':profile.phone,
   'first name':String(profile.fullName||'').split(' ')[0],
@@ -115,9 +117,10 @@ async function run(page,base,identity,state,save){
     else unresolved.push('Not retained: '+f.label);
    }catch(e){unresolved.push(f.label+': '+String(e.message).split('\\n')[0].slice(0,70));}
   }
-  let upload='already-present';
+  let upload='not-verified';
   const text=await r.innerText();
-  if(!text.includes(path.basename(prepared.pdf))){
+  const resumeStep=/select or upload a resume|upload resume/i.test(text);
+  if(resumeStep){
    const files=r.locator('input[type="file"]');
    const n=await files.count();
    if(n===1){
@@ -126,7 +129,7 @@ async function run(page,base,identity,state,save){
      upload=(await r.innerText()).includes(path.basename(prepared.pdf))?'listed':'selected-unverified';
     }catch(e){upload='failed: '+String(e.message).slice(0,90);}
    }else upload=n===0?'no-file-control':'ambiguous-file-controls';
-  }
+  }else upload='not-on-resume-step';
   const after=await fields(r);
   for(const f of after){
    if(['radio','checkbox','select-one'].includes(f.type)&&f.required){
@@ -137,6 +140,7 @@ async function run(page,base,identity,state,save){
     unresolved.push(f.label);
   }
   const labels=await r.locator('button:visible').allTextContents();
+  if(resumeStep && !['listed','already-listed'].includes(upload))unresolved.push('Tailored resume upload not positively verified');
   result.steps.push({step:step+1,filled,unresolved,upload,buttons:labels.map(x=>x.trim()).filter(Boolean).slice(-12)});
   // Stop before final Review and Submit, Submit application, or unknown steps.
   const safe=labels.filter(x=>/^(Next|Continue)$/i.test(x.trim()));
