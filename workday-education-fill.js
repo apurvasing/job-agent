@@ -48,6 +48,18 @@ async function fillEducation(page){
  // Workday groups controls under Education 1 / Education 2 headings.
  // Match each distinct card by its visible heading and its own input fields.
  // Do not infer that a saved degree (Masters-Science) belongs to the MBA.
+ // Resolve study fields only from explicit qualification wording in the
+ // audited CV record. A degree label alone does not establish a specialization.
+ const studyFromRecord=record=>{
+   const direct=record.fieldOfStudy||record.field_of_study||record.major||
+     record.specialization||record.discipline||record.field||record.subject;
+   if(typeof direct==='string'&&direct.trim())return direct.trim();
+   const joined=[record.degree,record.qualification,record.description,record.details]
+     .filter(x=>typeof x==='string').join(' ');
+   if(/computer science/i.test(joined))return 'Computer Science';
+   if(/global management/i.test(joined))return 'Global Management';
+   return null;
+ };
  const cards=await page.evaluate(()=>{
    const visible=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
    const tidy=v=>String(v||'').replace(/\s+/g,' ').trim();
@@ -94,7 +106,7 @@ async function fillEducation(page){
      const root=page.locator('[data-jobagent-education-card="'+card.key+'"]');
      for(const [label,value] of [
        ['School or University',record.school||record.institution||record.university],
-       ['Field of Study',record.fieldOfStudy||record.field_of_study||record.major]
+       ['Field of Study',studyFromRecord(record)]
      ]){
        if(!value){results.unresolved.push({education:index+1,field:label,reason:'No explicit audited CV value'});continue;}
        const fields=root.locator('input:visible');
@@ -115,10 +127,11 @@ async function fillEducation(page){
        if(norm(retained)===norm(value))results.filled.push({education:index+1,field:label});
        else results.unresolved.push({education:index+1,field:label,reason:'Field value not retained'});
      }
-     results.unresolved.push({education:index+1,field:'Degree',reason:'Dropdown requires verified degree-option mapping',currentOptions:card.degreeText});
+     results.unresolved.push({education:index+1,field:'Degree',reason:'Dropdown requires verified degree-option mapping',cvDegree:record.degree||record.qualification||null,currentOptions:card.degreeText});
    }
  }
  console.log('EDUCATION FILL REVIEW:',JSON.stringify(results));
+ console.log('EDUCATION NEXT ACTIONS:',JSON.stringify(results.unresolved));
  return results;
 }
 module.exports={fillEducation};
