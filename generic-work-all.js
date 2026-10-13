@@ -139,9 +139,9 @@ async function fillAllWork(page,prepared){
    const evidence=require('./generic-work-location').workplace(r,master,work);
    let location=evidence.reason||'Not verified';
    if(evidence.value){
-    if(mapped.Location?.count!==1)location='Location field not uniquely mapped';
+    if(mapped.Location?.count!==1 || await field('Location').count()!==1)location='Location input absent; left unchanged';
     else {
-     const el=field('Location'),before=await el.inputValue();
+     const el=field('Location'),before=await el.inputValue({timeout:3500});
      if(before&&norm(before)!==norm(evidence.value))
        throw Error('Conflicting existing workplace location; preserving it');
      if(!before){
