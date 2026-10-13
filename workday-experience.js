@@ -142,26 +142,34 @@ async function openEducation(page){
   const candidates=before.adds.filter(a=>a.section==='education');
   if(candidates.length!==1)
     stop('Education Add is not uniquely identified: '+JSON.stringify({headings:before.sectionHeadings,adds:before.adds}));
-  // React can re-render a button after mapExperience tags it. Re-map
-  // and reacquire instead of using a stale DOM marker. Never click an
-  // unscoped Add or an Add Another.
-  let opened=false,observed=[];
-  for(let attempt=0;attempt<3;attempt++){
-    const current=await mapExperience(page);
-    const choices=current.adds.filter(a=>a.section==='education');
-    observed.push({attempt,choices:choices.length,adds:current.adds});
-    if(choices.length!==1)break;
-    const trigger=page.locator('[data-jobagent-experience-add="'+choices[0].index+'"]');
-    if(await trigger.count()!==1 || !await trigger.isVisible() || !await trigger.isEnabled()){
-      await page.waitForTimeout(300);
-      continue;
-    }
-    await trigger.click({timeout:7000});
-    opened=true;
-    break;
-  }
-  if(!opened)stop('Education Add unavailable or changed after remapping; no Add clicked. '+
-    JSON.stringify(observed));
+  // Workday can replace an Add control between inspection and click.
+  // Locate the unique Education Add directly, using its bounded section
+  // heading; never use the numeric index of an Add in another section.
+  const probe=await page.evaluate(()=>{
+    const visible=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+    const tidy=e=>String(e?.innerText||e?.getAttribute?.('aria-label')||'').replace(/\\s+/g,' ').trim();
+    const buttons=[...document.querySelectorAll('button,[role="button"]')]
+      .filter(e=>/^add$/i.test(tidy(e)));
+    const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,legend,[role="heading"],span,strong')]
+      .filter(visible).filter(e=>/^(Education|Certifications|Websites|Skills|Work Experience)$/i.test(tidy(e)));
+    const matches=buttons.filter(button=>{
+      const previous=headings.filter(h=>!!(h.compareDocumentPosition(button)&Node.DOCUMENT_POSITION_FOLLOWING));
+      return /^Education$/i.test(tidy(previous.at(-1)));
+    });
+    document.querySelectorAll('[data-jobagent-education-add-target]')
+      .forEach(e=>e.removeAttribute('data-jobagent-education-add-target'));
+    if(matches.length===1)matches[0].setAttribute('data-jobagent-education-add-target','1');
+    return {matches:matches.length,visible:matches.map(visible),
+      disabled:matches.map(e=>!!e.disabled),tag:matches.map(e=>e.tagName)};
+  });
+  if(probe.matches!==1)stop('Education Add not uniquely identified in DOM: '+JSON.stringify(probe));
+  const trigger=page.locator('[data-jobagent-education-add-target="1"]');
+  if(await trigger.count()!==1)stop('Education Add DOM locator changed; no click.');
+  // Hidden-but-attached buttons can be an animation artifact; avoid force.
+  await trigger.waitFor({state:'visible',timeout:4000}).catch(()=>{});
+  if(!await trigger.isVisible()||!await trigger.isEnabled())
+    stop('Education Add is hidden or disabled: '+JSON.stringify(probe));
+  await trigger.click({timeout:7000});
   await page.waitForTimeout(350);
   const after=await mapExperience(page);
   console.log('EDUCATION EDITOR OPENED:',JSON.stringify(after));
