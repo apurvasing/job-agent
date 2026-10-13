@@ -97,7 +97,7 @@ async function fillEducation(page){
        ['Field of Study',record.fieldOfStudy||record.field_of_study||record.major]
      ]){
        if(!value){results.unresolved.push({education:index+1,field:label,reason:'No explicit audited CV value'});continue;}
-       const fields=root.locator('input').filter({visible:true});
+       const fields=root.locator('input:visible');
        const candidates=[];
        for(let j=0;j<await fields.count();j++){
          const element=fields.nth(j);
