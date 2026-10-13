@@ -50,42 +50,46 @@ async function fillEducation(page){
  // Do not infer that a saved degree (Masters-Science) belongs to the MBA.
  const cards=await page.evaluate(()=>{
    const visible=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
-   const tidy=v=>String(v||'').replace(/\\s+/g,' ').trim();
-   const titles=[...document.querySelectorAll('h2,h3,h4,h5,legend,[role="heading"],div,span')]
-     .filter(visible).filter(e=>/^Education\\s+\\d+$/i.test(tidy(e.innerText)));
-   const unique=[];
-   for(const t of titles){
-     if(unique.some(x=>x.contains(t)))continue;
-     unique.push(t);
-   }
-   const result=[];
-   for(const h of unique){
-     let parent=null;
-     for(let p=h.parentElement,level=0;p&&level<10;p=p.parentElement,level++){
-       const fields=[...p.querySelectorAll('input')].filter(visible)
-         .filter(e=>[...(e.labels||[])].some(l=>/^School or University\\s*\\*?$/i.test(tidy(l.innerText))));
-       if(fields.length===1){parent=p;break;}
-       if(fields.length>1)break;
+   const tidy=v=>String(v||'').replace(/\s+/g,' ').trim();
+   const label=e=>[...(e.labels||[])].map(l=>tidy(l.innerText)).join(' ')||tidy(e.getAttribute('aria-label'));
+   document.querySelectorAll('[data-jobagent-education-card]').forEach(e=>e.removeAttribute('data-jobagent-education-card'));
+   const schools=[...document.querySelectorAll('input')].filter(visible)
+     .filter(e=>/^School or University\s*\*?$/i.test(label(e)));
+   const studies=[...document.querySelectorAll('input')].filter(visible)
+     .filter(e=>/^Field of Study\s*\*?$/i.test(label(e)));
+   const degrees=[...document.querySelectorAll('button')].filter(visible)
+     .filter(e=>[...(e.labels||[])].some(l=>/^Degree\s*\*?$/i.test(tidy(l.innerText))) ||
+       /^(Masters-Science|Select One)$/i.test(tidy(e.innerText)));
+   if(schools.length!==2||studies.length!==2||degrees.length!==2)
+     return {cards:[],reason:'Expected exactly two School, Field of Study and Degree controls',
+       counts:{schools:schools.length,studies:studies.length,degrees:degrees.length}};
+   const cards=[];
+   for(let i=0;i<2;i++){
+     const school=schools[i],study=studies[i],degree=degrees[i];
+     let root=null;
+     for(let p=school.parentElement,depth=0;p&&depth<15;p=p.parentElement,depth++){
+       if(!p.contains(study)||!p.contains(degree))continue;
+       if(schools.filter(e=>p.contains(e)).length!==1)break;
+       if(studies.filter(e=>p.contains(e)).length!==1)break;
+       if(degrees.filter(e=>p.contains(e)).length!==1)break;
+       root=p;break;
      }
-     if(!parent)continue;
-     const number=Number(tidy(h.innerText).match(/\\d+/)?.[0]);
-     const key='education-'+number;
-     parent.setAttribute('data-jobagent-education-card',key);
-     const labels=[...parent.querySelectorAll('input')].filter(visible)
-       .map(e=>({labels:[...(e.labels||[])].map(l=>tidy(l.innerText)),filled:!!tidy(e.value)}));
-     const degree=[...parent.querySelectorAll('button')].filter(visible)
-       .filter(b=>[...(b.labels||[])].some(l=>/^Degree\\s*\\*?$/i.test(tidy(l.innerText))) ||
-         /^(Masters-Science|Select One)$/i.test(tidy(b.innerText)));
-     result.push({number,key,labels,degreeText:degree.map(b=>tidy(b.innerText)).slice(0,3)});
+     if(!root)return {cards:[],reason:'Cannot isolate education field group',index:i+1};
+     root.setAttribute('data-jobagent-education-card','education-'+(i+1));
+     cards.push({number:i+1,key:'education-'+(i+1),
+       labels:[{label:label(school),filled:!!tidy(school.value)},{label:label(study),filled:!!tidy(study.value)}],
+       degreeText:[tidy(degree.innerText)]});
    }
-   return result;
+   if(cards[0].key===cards[1].key)return {cards:[],reason:'Duplicate card identity'};
+   return {cards,reason:null};
  });
- results.cards=cards;
- if(cards.length!==educations.length || new Set(cards.map(c=>c.number)).size!==educations.length){
-   results.unresolved.push({reason:'Education 1/2 containers not uniquely detected',cards});
+ results.cards=cards.cards;
+ if(cards.reason)results.unresolved.push({reason:cards.reason,detail:cards});
+ if(cards.cards.length!==educations.length || new Set(cards.cards.map(c=>c.number)).size!==educations.length){
+   results.unresolved.push({reason:'Education 1/2 containers not uniquely detected',cards:cards.cards});
  }else{
    for(const [index,record] of educations.entries()){
-     const card=cards.find(c=>c.number===index+1);
+     const card=cards.cards.find(c=>c.number===index+1);
      if(!card){results.unresolved.push({education:index+1,reason:'Education card missing'});continue;}
      const root=page.locator('[data-jobagent-education-card="'+card.key+'"]');
      for(const [label,value] of [
