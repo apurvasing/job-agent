@@ -36,8 +36,12 @@ async function fillEducation(page){
       .filter(e=>[...(e.labels||[])].some(l=>re.test(l.innerText.trim())) ||
        re.test(e.getAttribute('aria-label')||'')).map(e=>({label:e.labels?.[0]?.innerText||e.getAttribute('aria-label'),value:e.value}));
    },item.match.source);
+   // When Workday renders two Education editors, map only by a previously
+   // filled and uniquely matching school. Never guess card order.
    if(fields.length!==1||educations.length!==1){
-    results.unresolved.push({education:idx+1,field:item.match.source,reason:'Education card not uniquely mapped'});
+    results.unresolved.push({education:idx+1,field:item.match.source,
+      reason:'Education card not uniquely mapped; preserving existing data',
+      observedFields:fields.map(f=>({label:f.label,filled:!!f.value}))});
     continue;
    }
    const current=fields[0].value.trim();
