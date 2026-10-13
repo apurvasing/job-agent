@@ -139,7 +139,23 @@ async function fillPersonal(page,profile){
  }
  return result;
 }
+async function cdpTargets(){
+  const endpoint=new URL('/json/list',CDP);
+  const response=await fetch(endpoint,{signal:AbortSignal.timeout(4500)});
+  if(!response.ok)throw Error('CDP target listing returned HTTP '+response.status);
+  const data=await response.json();
+  if(!Array.isArray(data))throw Error('CDP target list is not an array');
+  return data.filter(x=>x.type==='page').map(x=>{
+    const u=safeUrl(x.url);
+    return {title:String(x.title||'').slice(0,90),host:u?.hostname||'',
+      path:u?.pathname?.slice(0,160)||'',platform:u?ats(u):null};
+  });
+}
 async function run(){
+ const targets=await cdpTargets().catch(e=>{throw Error('Chrome debugger unreachable: '+e.message+
+   '. Restart Chrome using --remote-debugging-port=9222.');});
+ console.log('CHROME CDP TARGETS:',JSON.stringify(targets));
+ if(targets.length===0)throw Error('Chrome on port 9222 has no open page tabs. Open the job application in that specific Chrome window.');
  const browser=await chromium.connectOverCDP(CDP,{noDefaults:true});
  try{
   const contexts=browser.contexts(),pages=contexts.flatMap(c=>c.pages()).filter(p=>!p.isClosed());
@@ -151,7 +167,12 @@ async function run(){
   const candidates=tabs.filter(t=>t.platform);
   console.log('BROWSER:',JSON.stringify({accessibleTabs:tabs.map(t=>({
     index:t.index,platform:t.platform,url:t.address})),applicationTabs:candidates.length}));
-  if(!candidates.length)throw Error('No application tab detected in Chrome on port 9222. Open your target application in that Chrome window.');
+  if(!candidates.length){
+    if(targets.some(t=>t.platform))
+      throw Error('Chrome CDP lists an application tab but Playwright cannot attach to its context. Browser integration is incompatible; no form changes. '+JSON.stringify({contextCount:contexts.length,cdpPages:targets.length}));
+    throw Error('No application tab detected. '+JSON.stringify({contextCount:contexts.length,cdpPages:targets.length})+
+      '. Open the target application in Chrome on port 9222.');
+  }
   let chosen;
   const target=process.env.JOB_AGENT_TAB;
   if(target!==undefined){
