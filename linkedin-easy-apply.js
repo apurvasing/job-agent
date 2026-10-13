@@ -121,14 +121,44 @@ async function run(page,base,identity,state,save){
   const text=await r.innerText();
   const resumeStep=/select or upload a resume|upload resume/i.test(text);
   if(resumeStep){
-   const files=r.locator('input[type="file"]');
-   const n=await files.count();
-   if(n===1){
-    try{
-     await files.setInputFiles(prepared.pdf,{timeout:7000});await pause(page);
-     upload=(await r.innerText()).includes(path.basename(prepared.pdf))?'listed':'selected-unverified';
-    }catch(e){upload='failed: '+String(e.message).slice(0,90);}
-   }else upload=n===0?'no-file-control':'ambiguous-file-controls';
+   const filename=path.basename(prepared.pdf);
+   const before=await r.innerText();
+   const listedBefore=before.includes(filename);
+   if(listedBefore){
+    // Filename alone does not establish attachment identity across jobs.
+    upload='listed-before-run; provenance-unverified';
+   }
+   try{
+    const inputs=r.locator('input[type="file"]');
+    const uploadButtons=r.getByRole('button',{name:/^Upload resume$/i});
+    let chosen=false;
+    if(await inputs.count()===1){
+     await inputs.setInputFiles(prepared.pdf,{timeout:7500});
+     chosen=true;
+    }else if(await uploadButtons.count()===1){
+     // The file input may be created outside the dialog only when clicked.
+     const button=uploadButtons.first();
+     const pickerPromise=page.waitForEvent('filechooser',{timeout:6500}).catch(()=>null);
+     await button.click({timeout:5500});
+     const picker=await pickerPromise;
+     if(picker){
+      await picker.setFiles(prepared.pdf,{timeout:7500});
+      chosen=true;
+     }else{
+      upload='Upload resume did not open a file chooser';
+     }
+    }else upload='Resume input/button not unique';
+    if(chosen){
+     await page.waitForTimeout(1150);
+     const afterUpload=await r.innerText();
+     const matching=await r.locator('input[type="file"]').evaluateAll((els,name)=>
+       els.some(e=>[...(e.files||[])].some(f=>f.name===name)),filename);
+     const fileUi=afterUpload.includes(filename);
+     upload=fileUi?'listed':matching?'file-input-selected; listing-unverified':'selected-unverified';
+    }
+   }catch(e){
+    upload='failed: '+String(e.message||e).split('\\n')[0].slice(0,150);
+   }
   }else upload='not-on-resume-step';
   const after=await fields(r);
   for(const f of after){
