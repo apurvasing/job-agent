@@ -85,6 +85,7 @@ async function fillAllWork(page,prepared){
    let blanks=state.filter(c=>!c.company&&!c.title);
    if(blanks.length>1){results.push({index:i+1,status:'blocked',reason:'Multiple blank Work Experience cards'});break;}
    if(!blanks.length){
+    if(!state.length && i!==0){results.push({index:i+1,status:'blocked',reason:'Previously filled card not visible; cannot verify progress'});break;}
     if(!state.length){
      // First card is created by the existing single-entry function.
      const first=await require('./generic-experience-fill').fillFirstRecord(page,prepared);
@@ -111,7 +112,7 @@ async function fillAllWork(page,prepared){
   await root.evaluate(e=>{document.querySelectorAll('[data-jobagent-work-entry-target]').forEach(x=>x.removeAttribute('data-jobagent-work-entry-target'));e.setAttribute('data-jobagent-work-entry-target','1');});
   const mapped=await mapWorkForm(page,true);
   if(['Job Title','Company','Role Description','I currently work here','Month','Year'].some(k=>
-     mapped[k]?.count!==(k==='Month'||k==='Year'?2:1))){
+     mapped[k]?.count!==(k==='Month'||k==='Year'?(date.current?1:2):1))){
    results.push({index:i+1,status:'partial',reason:'Workday card controls not uniquely identified',counts:Object.fromEntries(Object.entries(mapped).map(([k,v])=>[k,v.count]))});break;
   }
   const field=name=>page.locator('[data-jobagent-work-'+name.toLowerCase().replace(/[^a-z]+/g,'-')+']');
@@ -143,10 +144,13 @@ async function fillAllWork(page,prepared){
    const start=await chooseMonthYear(page,'start',date.start);
    const end=date.current?{done:true}:await chooseMonthYear(page,'end',date.end);
    const ok=!!(start.done&&end.done);
-   results.push({index:i+1,status:ok?'filled':'partial',company:r.company,
+   const after=await cards(page);
+   const verified=after.filter(c=>norm(c.company)===norm(r.company)&&norm(c.title)===norm(r.title));
+   const unique=verified.length===1 && after.filter(c=>c.company&&norm(c.company)===norm(r.company)).length===1;
+   results.push({index:i+1,status:ok&&unique?'filled':'partial',company:r.company,
      location,dateVerification:{start:start.done,end:end.done},
      reason:ok?undefined:(start.reason||end.reason)});
-   if(!ok)break;
+   if(!ok||!unique)break;
   }catch(e){results.push({index:i+1,status:'partial',reason:String(e.message||e).slice(0,170)});break;}
  }
  return {status:results.length===cv.experience.length&&results.every(r=>r.status==='filled')?'filled':'partial',
