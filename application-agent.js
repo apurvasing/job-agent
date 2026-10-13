@@ -229,8 +229,33 @@ async function run(){
         '.jobs-description','.jobs-description-content__text',
         '[data-test-job-description]','#job-details','.show-more-less-html__markup'];
       const nodes=selectors.flatMap(sel=>[...document.querySelectorAll(sel)]);
-      const jds=nodes.map(e=>tidy(e.innerText||e.textContent))
-        .filter(x=>x.length>180).sort((a,b)=>b.length-a.length);
+      const possible=nodes.map(e=>({text:tidy(e.innerText||e.textContent),source:'dom'}));
+      // Some LinkedIn variants expose JobPosting JSON-LD even if the
+      // rendered description has no familiar CSS selector.
+      for(const script of document.querySelectorAll('script[type="application/ld+json"]')){
+        try{
+          const parsed=JSON.parse(script.textContent);
+          const stack=Array.isArray(parsed)?parsed:[parsed];
+          for(const data of stack){
+            const entries=data?.['@graph']||[data];
+            for(const entry of entries){
+              if(!String(entry?.['@type']||'').includes('JobPosting'))continue;
+              const raw=entry.description||'';
+              const el=document.createElement('div');el.innerHTML=String(raw);
+              possible.push({text:tidy(el.textContent),source:'jsonld'});
+            }
+          }
+        }catch{}
+      }
+      // Fallback for LinkedIn's frequently changing CSS: take only the
+      // bounded section immediately following "About the job".
+      const sections=[...document.querySelectorAll('section,article,div')].filter(e=>
+        e.children.length<18 && [...e.querySelectorAll('h2,h3')].some(h=>
+          /^about the job$/i.test(tidy(h.innerText))));
+      for(const e of sections)possible.push({text:tidy(e.innerText),source:'about-job-section'});
+      const jds=possible.filter(x=>x.text.length>=250)
+        .sort((x,y)=>y.text.length-x.text.length);
+      const selected=jds[0]||{text:'',source:'none'};
       const visible=e=>!!e.getClientRects().length;
       const buttons=[...document.querySelectorAll('button,a')].filter(visible);
       const actions=buttons.map((e,i)=>({i,label:tidy(e.innerText||e.getAttribute('aria-label')),
@@ -242,7 +267,9 @@ async function run(){
       const employer=[...document.querySelectorAll('.job-details-jobs-unified-top-card__company-name,.jobs-unified-top-card__company-name')]
         .map(e=>tidy(e.innerText)).find(Boolean)||'';
       return {title:h1||tidy(document.title).replace(/\s*\|\s*LinkedIn$/i,''),
-        employer,jd:jds[0]||'',actions};
+        employer,jd:selected.text,jdSource:selected.source,
+        jdCandidates:possible.map(x=>({source:x.source,length:x.text.length})).slice(0,14),
+        actions};
     });
     // Expand only the job description, never form/navigation controls.
     let listing=await capture();
@@ -266,6 +293,7 @@ async function run(){
     console.log('LINKEDIN SOURCE CAPTURE:',JSON.stringify({
       jobId:identity.marker,title:state.detectedTitle,employer:state.employer,
       jdCaptured:!!state.jobDescription,jdCharacters:state.jobDescription?.length||0,
+      jdSource:listing.jdSource,jdCandidates:listing.jdCandidates,
       applyActions:listing.actions.map(a=>({label:a.label,tag:a.tag,
         destination:a.href?safeUrl(a.href)?.hostname||'unknown':'in-page'})),
       sessionFile:file},null,2));
