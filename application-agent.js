@@ -340,7 +340,9 @@ async function run(){
     }
     const action=listing.actions[0];
     if(action.label.toLowerCase()==='easy apply'){
-      console.log('PAUSED: LinkedIn Easy Apply detected; requires dedicated modal adapter. No final submission.');
+      const result=await require('./linkedin-easy-apply').run(page,BASE,identity,state,()=>saveSession(file,state));
+      console.log('LINKEDIN EASY APPLY REVIEW:',JSON.stringify(result));
+      console.log('STOPPED BEFORE FINAL SUBMISSION.');
       return;
     }
     // Native LinkedIn external Apply may open a new tab OR navigate the current tab.
