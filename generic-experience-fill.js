@@ -45,7 +45,7 @@ async function fillFirstRecord(page,prepared){
  try{
    await page.waitForFunction(()=>[...document.querySelectorAll('input')].some(e=>
      e.getClientRects().length && [...(e.labels||[])].some(l=>
-       /^Job Title\\s*\\*?$/i.test((l.innerText||'').trim()))),null,{timeout:12000});
+       /^Job Title\s*\*?$/i.test((l.innerText||'').trim()))),null,{timeout:12000});
  }catch{
    return {status:'partial',reason:'Workday did not render a labelled Job Title input within 12s',
      diagnostic:await page.evaluate(()=>({
