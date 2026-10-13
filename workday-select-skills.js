@@ -43,14 +43,17 @@ async function selectSkills(page,candidates){
     if(remapped.count!==1)throw Error('Skills input changed: '+JSON.stringify(remapped));
    }
    const present=await page.evaluate(name=>{
-    const n=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-    const input=[...document.querySelectorAll('input')].find(e=>/type to add skills/i.test(e.getAttribute('placeholder')||'')||[...(e.labels||[])].some(l=>/type to add skills/i.test(l.innerText)));
-    if(!input)return false;
-    let p=input.parentElement;for(let i=0;i<6&&p;i++,p=p.parentElement){
-     const tags=[...p.querySelectorAll('[data-automation-id*="skill"],[role="listitem"],[data-automation-id*="tag"],button')];
-     if(tags.some(x=>n(x.innerText)===n(name)))return true;
-    }
-    return false;
+     const n=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+     const e=document.querySelector('[data-jobagent-skills-input="1"]');
+     const root=e?.closest('[data-automation-id="multiSelectContainer"]');
+     if(!root)return false;
+     const search=e.closest('[data-automation-id="monikerSearchBox"]');
+     const selections=[...root.querySelectorAll('[data-automation-id*="moniker"],[data-automation-id*="selected"],[data-automation-id*="pill"],[data-automation-id*="tag"]')]
+       .filter(x=>!search?.contains(x));
+     // Workday selections may instead be bare text in multiselectInputContainer.
+     const text=(root.querySelector('[data-automation-id="multiselectInputContainer"]')||root).innerText||'';
+     const tokens=text.split(/\\n+/).map(n).filter(Boolean);
+     return selections.some(x=>n(x.innerText)===n(name)) || tokens.includes(n(name));
    },skill);
    if(present){results.alreadyPresent.push(skill);continue;}
    await input.fill(skill,{timeout:4000});
@@ -131,35 +134,18 @@ async function selectSkills(page,candidates){
    }
    const option=page.locator('[data-jobagent-skill-match="1"]');
    await option.click({timeout:4000});
-   // Workday may render selected skills as plain text with adjacent Remove
-   // controls, not as role=listitem chips. Inspect the Skills section only;
-   // search-results in the popup are NEVER proof a skill was selected.
    let verification=null;
    for(let attempt=0;attempt<8;attempt++){
      verification=await page.evaluate(name=>{
        const n=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-       const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
        const input=document.querySelector('[data-jobagent-skills-input="1"]');
-       if(!input)return {verified:false,reason:'skills input rerendered'};
-       const excluded=e=>!!e.closest('[role="listbox"],[role="option"],[data-automation-id*="promptOption"],[data-automation-id*="suggestion"],[data-jobagent-skill-match]');
-       let root=null;
-       for(let p=input.parentElement,i=0;p&&i<7;p=p.parentElement,i++){
-         const headings=[...p.querySelectorAll('h2,h3,h4,h5,legend,[role="heading"]')].filter(vis);
-         if(headings.some(h=>/^(skills|professional skills)$/i.test((h.innerText||'').trim()))){root=p;break;}
-       }
-       if(!root)root=input.closest('[data-automation-id*="skills"],section')||input.parentElement?.parentElement;
-       const candidates=[...root.querySelectorAll('span,div,li,button,[role="listitem"],[data-automation-id*="skill"]')]
-         .filter(vis).filter(e=>!excluded(e)&&n(e.innerText||'')===n(name));
-       const leaves=candidates.filter(e=>!candidates.some(o=>o!==e&&e.contains(o)));
-       const confirmed=leaves.filter(e=>{
-         const p=e.parentElement;
-         return !!p && [...p.querySelectorAll('button,[aria-label*="Remove"],[data-automation-id*="remove"]')]
-           .some(b=>vis(b)&&(/remove|delete|close|×|✕/i.test((b.getAttribute('aria-label')||'')+' '+(b.innerText||'')) ||
-             /remove|delete/i.test(b.getAttribute('data-automation-id')||'')));
-       });
-       return {verified:confirmed.length>0,selectedTextMatches:leaves.length,
-         removeLinkedMatches:confirmed.length,searchValue:input.value,
-         nearbyLabels:leaves.slice(0,3).map(e=>({tag:e.tagName,automation:e.getAttribute('data-automation-id')||'',parentTag:e.parentElement?.tagName}))};
+       const root=input?.closest('[data-automation-id="multiSelectContainer"]');
+       if(!root)return {verified:false,reason:'multiSelectContainer missing'};
+       const region=root.querySelector('[data-automation-id="multiselectInputContainer"]')||root;
+       const tokens=(region.innerText||'').split(/\\n+/).map(n).filter(Boolean);
+       const selected=tokens.includes(n(name)) && !n(input.value);
+       return {verified:selected,selectedCount:tokens.length,searchValue:input.value,
+         selectedNames:tokens.filter(x=>x!=='expanded').slice(0,40)};
      },skill);
      if(verification.verified)break;
      await page.waitForTimeout(250);
