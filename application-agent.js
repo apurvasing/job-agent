@@ -204,30 +204,104 @@ async function run(){
     job:identity,sourceUrl:state.sourceUrl,title,stage,
     resumed:!!prior,sessionFile:file,submitted:state.submitted},null,2));
   if(platform==='linkedin-listing'){
-    const listing=await page.evaluate(()=>{
-      const tidy=s=>String(s||'').replace(/\\s+/g,' ').trim();
-      const title=tidy(document.querySelector('h1')?.innerText||document.title).slice(0,240);
-      const jd=[...document.querySelectorAll('.jobs-description__content,.jobs-box__html-content,[class*="jobs-description"],[data-test-job-description]')]
-        .map(e=>tidy(e.innerText)).sort((a,b)=>b.length-a.length)[0]||'';
+    // Extract from live page before clicking Apply, including expanded descriptions.
+    const capture=async()=>page.evaluate(()=>{
+      const tidy=v=>String(v||'').replace(/\s+/g,' ').trim();
+      const selectors=['.jobs-description__content','.jobs-box__html-content',
+        '.jobs-description','.jobs-description-content__text',
+        '[data-test-job-description]','#job-details','.show-more-less-html__markup'];
+      const nodes=selectors.flatMap(sel=>[...document.querySelectorAll(sel)]);
+      const jds=nodes.map(e=>tidy(e.innerText||e.textContent))
+        .filter(x=>x.length>180).sort((a,b)=>b.length-a.length);
       const visible=e=>!!e.getClientRects().length;
-      const actions=[...document.querySelectorAll('button,a')].filter(visible)
-        .map(e=>({text:tidy(e.innerText||e.getAttribute('aria-label')),tag:e.tagName,
-          href:e.tagName==='A'?e.href:''})).filter(x=>/^(easy apply|apply)$/i.test(x.text));
-      return {title,jd,actions};
+      const buttons=[...document.querySelectorAll('button,a')].filter(visible);
+      const actions=buttons.map((e,i)=>({i,label:tidy(e.innerText||e.getAttribute('aria-label')),
+        tag:e.tagName,href:e.tagName==='A'?e.href:'',
+        outer:e.outerHTML.slice(0,350)}))
+        .filter(x=>/^(easy apply|apply)$/i.test(x.label));
+      const h1=[...document.querySelectorAll('h1')].filter(visible)
+        .map(e=>tidy(e.innerText)).find(x=>x.length>8&&!/notifications/i.test(x));
+      const employer=[...document.querySelectorAll('.job-details-jobs-unified-top-card__company-name,.jobs-unified-top-card__company-name')]
+        .map(e=>tidy(e.innerText)).find(Boolean)||'';
+      return {title:h1||tidy(document.title).replace(/\s*\|\s*LinkedIn$/i,''),
+        employer,jd:jds[0]||'',actions};
     });
+    // Expand only the job description, never form/navigation controls.
+    let listing=await capture();
+    if(listing.jd.length<250){
+      const more=page.getByRole('button',{name:/^show more$/i});
+      if(await more.count()===1&&await more.isVisible().catch(()=>false)){
+        await more.click({timeout:3000}).catch(()=>{});
+        await page.waitForTimeout(300);
+        listing=await capture();
+      }
+    }
+    state.detectedTitle=listing.title;
+    state.employer=listing.employer;
     if(listing.jd.length>=250){
       state.jobDescription=listing.jd;
       state.descriptionHash=sha(listing.jd);
     }
-    state.detectedTitle=listing.title;
+    state.linkedinJobId=identity.marker;
+    state.sourceUrl=u.origin+u.pathname;
     saveSession(file,state);
-    console.log('LINKEDIN JOB HANDOFF:',JSON.stringify({
-      jobId:identity.marker,sourceUrl:state.sourceUrl,title:listing.title,
+    console.log('LINKEDIN SOURCE CAPTURE:',JSON.stringify({
+      jobId:identity.marker,title:state.detectedTitle,employer:state.employer,
       jdCaptured:!!state.jobDescription,jdCharacters:state.jobDescription?.length||0,
-      actions:listing.actions.map(a=>({label:a.text,
-        kind:a.href?'external-or-link':'in-page'})),
-      sessionFile:file,submitted:false},null,2));
-    console.log('PAUSED: LinkedIn listing captured. Easy Apply and external-portal handoff require a dedicated verified adapter; no buttons clicked.');
+      applyActions:listing.actions.map(a=>({label:a.label,tag:a.tag,
+        destination:a.href?safeUrl(a.href)?.hostname||'unknown':'in-page'})),
+      sessionFile:file},null,2));
+    if(!state.jobDescription||!state.detectedTitle||listing.actions.length!==1){
+      console.log('PAUSED: Full JD or unique Apply control not verified; no application handoff.');
+      return;
+    }
+    const action=listing.actions[0];
+    if(action.label.toLowerCase()==='easy apply'){
+      console.log('PAUSED: LinkedIn Easy Apply detected; requires dedicated modal adapter. No final submission.');
+      return;
+    }
+    // Native LinkedIn external Apply may open a new tab OR navigate the current tab.
+    // Capture the exact source identity in the session BEFORE clicking.
+    const oldPages=new Set(page.context().pages());
+    const oldUrl=page.url();
+    const target=page.locator('button,a').filter({hasText:/^Apply$/i});
+    if(await target.count()!==1){
+      console.log('PAUSED: Apply locator ambiguous after source capture. No click.');
+      return;
+    }
+    state.handoff={status:'prepared',sourceJobId:identity.marker,
+      sourceUrl:state.sourceUrl,descriptionHash:state.descriptionHash,
+      capturedAt:new Date().toISOString()};
+    saveSession(file,state);
+    await target.click({timeout:6000});
+    await page.waitForTimeout(1000);
+    const newPages=page.context().pages().filter(p=>!oldPages.has(p)&&!p.isClosed());
+    const navigated=page.url()!==oldUrl?[page]:[];
+    const landed=[...new Set([...newPages,...navigated])].filter(p=>safeUrl(p.url()));
+    if(landed.length!==1){
+      state.handoff.status='unverified';
+      saveSession(file,state);
+      console.log('PAUSED: Apply clicked, but a unique employer portal tab was not verified.',
+        JSON.stringify({newTabs:newPages.length,currentPageNavigated:navigated.length}));
+      return;
+    }
+    const destination=landed[0],destUrl=safeUrl(destination.url());
+    if(!destUrl||destUrl.hostname.endsWith('.linkedin.com')){
+      state.handoff.status='pending-external';
+      saveSession(file,state);
+      console.log('PAUSED: Apply opened LinkedIn/intermediate page, not a verified employer portal.');
+      return;
+    }
+    state.handoff={...state.handoff,status:'external-open',
+      destinationOrigin:destUrl.origin,destinationPath:destUrl.pathname,
+      sourceJobId:identity.marker};
+    saveSession(file,state);
+    console.log('EXTERNAL APPLY HANDOFF:',JSON.stringify({
+      jobId:identity.marker,title:state.detectedTitle,
+      destination:destUrl.origin+destUrl.pathname,
+      jdCharacters:state.jobDescription.length,linkedSession:file,
+      navigationAllowed:false,submitted:false},null,2));
+    console.log('STOPPED BEFORE FORM ENTRY OR SUBMISSION. Job-specific CV must be verified.');
     return;
   }
   if(s.expired||s.login||s.verification||stage==='submitted'){
