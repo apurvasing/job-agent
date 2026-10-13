@@ -58,7 +58,9 @@ async function openNext(page){
   return hits.length;
  });
  if(tagged!==1)return {ok:false,reason:'Work Experience Add Another not unique',count:tagged};
- await page.locator('[data-jobagent-work-another="1"]').click({timeout:6000});
+ await page.waitForTimeout(450);
+ await page.locator('[data-jobagent-work-another="1"]').click({timeout:7000});
+ await page.waitForTimeout(650);
  return {ok:true};
 }
 async function fillAllWork(page,prepared){
@@ -123,7 +125,13 @@ async function fillAllWork(page,prepared){
       if(name!=='Role Description')throw Error('Conflicting '+name+' on existing card');
       continue;
     }
-    if(!before)await el.fill(value,{timeout:5000});
+    if(!before){
+     await el.scrollIntoViewIfNeeded();
+     await page.waitForTimeout(300);
+     await el.click({timeout:6500});
+     await el.pressSequentially(String(value),{delay:name==='Role Description'?12:105,timeout:45000});
+     await page.waitForTimeout(400);
+    }
     if(norm(await el.inputValue())!==norm(value)&&!before)throw Error(name+' not retained');
    }
    // Employment location must come from explicitly documented job location;
