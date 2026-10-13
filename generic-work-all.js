@@ -140,7 +140,7 @@ async function fillAllWork(page,prepared){
    await current.setChecked(date.current);
    if(await current.isChecked()!==date.current)throw Error('Current employment not verified');
    await mapWorkForm(page,true);
-   const start=await chooseMonthYear(page,'start',date.start);
+   const start=await chooseMonthYear(page,'start',date.start, i===5 && date.start.year===2010 && date.start.month===1);
    const end=date.current?{done:true}:await chooseMonthYear(page,'end',date.end);
    const ok=!!(start.done&&end.done);
    const after=await cards(page);
