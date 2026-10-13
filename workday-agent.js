@@ -574,7 +574,13 @@ async function applyFromCurrentStage(page,ctx){
   }
   console.log('APPLY PAUSED AT CURRENT STAGE. NO NEXT OR FINAL SUBMISSION.');
 }
-if(require.main===module) (async()=>{
+// Generic applications use the standalone adapter; legacy JR4941 modes remain unchanged.
+if(require.main===module && ['--apply','--easy-apply'].includes(process.argv[2])){
+  require('./application-agent').run().catch(e=>{
+    console.error('\nSTOPPED:',e.message);process.exitCode=1;
+  });
+}
+if(require.main===module && !['--apply','--easy-apply'].includes(process.argv[2])) (async()=>{
   const mode=process.argv[2]||'--inspect';
   if(!['--inspect','--verify-job','--prepare','--repair-cv','--fill','--continue','--experience','--apply','--easy-apply'].includes(mode))
     stop('Usage: node workday-agent.js --apply | --easy-apply | --inspect | --verify-job | --prepare | --repair-cv | --fill | --continue | --experience [--fill-work | --add-next-work | --add-all-work | --upload-cv | --open-work]');
