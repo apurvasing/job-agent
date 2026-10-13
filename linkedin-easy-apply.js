@@ -106,7 +106,13 @@ async function run(page,base,identity,state,save){
    const key=norm(f.label).replace(/\s*\\*$/,'');
    const val=person[key];
    if(!val){if(f.required&&!f.value)unresolved.push(f.label||'Unlabelled required field');continue;}
-   if(f.value){if(norm(f.value)!==norm(val))unresolved.push('Conflicting '+f.label);continue;}
+   if(f.value){
+    const digits=x=>String(x||'').replace(/\\D/g,'');
+    const phone=/phone|mobile/i.test(f.label);
+    const equivalent=phone?(digits(f.value)===digits(val)||digits(f.value).endsWith(digits(val))):norm(f.value)===norm(val);
+    if(!equivalent)unresolved.push('Conflicting '+f.label);
+    continue;
+   }
    const loc=r.locator('[data-jobagent-linkedin-field="'+f.i+'"]');
    if(await loc.count()!==1)continue;
    try{
@@ -163,7 +169,14 @@ async function run(page,base,identity,state,save){
   const after=await fields(r);
   for(const f of after){
    if(['radio','checkbox','select-one'].includes(f.type)&&f.required){
-    unresolved.push('Selection requires review: '+(f.label||f.type));
+    const currentField=r.locator('[data-jobagent-linkedin-field="'+f.i+'"]');
+    let selected=false;
+    if(await currentField.count()===1){
+     selected=await currentField.evaluate(e=>e.tagName==='SELECT'?
+       e.selectedIndex>=0&&!!e.value&& !/^(select|choose)(\\s|$)/i.test(e.options[e.selectedIndex]?.text||''):
+       e.checked).catch(()=>false);
+    }
+    if(!selected)unresolved.push('Selection requires review: '+(f.label||f.type));
     continue;
    }
    if(f.required&&!f.value&&!['file','checkbox','radio'].includes(f.type)&&!unresolved.includes(f.label))
