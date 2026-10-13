@@ -243,7 +243,7 @@ async function fillEducation(page){
        for(let j=0;j<await buttons.count();j++){
          const candidate=buttons.nth(j);
          const ok=await candidate.evaluate(e=>[...(e.labels||[])]
-           .some(l=>/^Degree\\s*\\*?$/i.test(l.innerText.trim())));
+           .some(l=>/^Degree\s*\*?$/i.test(l.innerText.trim())));
          if(ok)matches.push(candidate);
        }
        if(matches.length===1){
