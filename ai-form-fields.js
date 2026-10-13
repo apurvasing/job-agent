@@ -67,14 +67,29 @@ async function selectPhoneCode(page,profile){
  if(!country)return {status:'missing-verified-country'};
  const probe=await page.evaluate(()=>{
    const vis=e=>!!e.getClientRects().length;
-   const label=e=>[...(e.labels||[])].map(l=>l.textContent).join(' ')||e.getAttribute('aria-label')||'';
-   const items=[...document.querySelectorAll('button,[role="combobox"],select')].filter(vis);
+   const clean=s=>String(s||'').replace(/\s+/g,' ').trim();
+   const label=e=>{
+     const own=[...(e.labels||[])].map(l=>clean(l.textContent)).join(' ')||
+       clean(e.getAttribute('aria-label'));
+     if(own)return own;
+     for(let p=e.parentElement,d=0;p&&d<5;p=p.parentElement,d++){
+       const direct=[...p.querySelectorAll('label,[data-automation-id="formFieldLabel"]')]
+         .filter(vis).map(l=>clean(l.textContent));
+       if(direct.length===1 && /country.*territory phone code/i.test(direct[0]))
+         return direct[0];
+     }
+     return '';
+   };
+   const items=[...document.querySelectorAll('button,[role="combobox"],select,input[role="combobox"]')]
+     .filter(vis);
    const matching=items.filter(e=>/country.*territory phone code/i.test(label(e)));
    document.querySelectorAll('[data-jobagent-phone-code]').forEach(e=>e.removeAttribute('data-jobagent-phone-code'));
    if(matching.length===1)matching[0].setAttribute('data-jobagent-phone-code','1');
-   return {count:matching.length,existing:matching.map(e=>String(e.innerText||'').trim())};
+   return {count:matching.length,existing:matching.map(e=>clean(e.innerText||e.value)),
+     relevant:items.map(e=>({label:label(e),text:clean(e.innerText).slice(0,60)}))
+       .filter(x=>/phone|country|territory/i.test(x.label)).slice(0,12)};
  });
- if(probe.count!==1)return {status:'control-not-unique',count:probe.count};
+ if(probe.count!==1)return {status:'control-not-unique',...probe};
  const dropdown=page.locator('[data-jobagent-phone-code="1"]');
  if(probe.existing[0] && /\+\d/.test(probe.existing[0]))
    return {status:'already-chosen',value:probe.existing[0]};
