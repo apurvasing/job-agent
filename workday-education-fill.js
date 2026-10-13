@@ -20,7 +20,7 @@ async function fillEducation(page){
  });
  const discovery=await page.evaluate(()=>{
    const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
-   const tidy=v=>String(v||'').replace(/\\s+/g,' ').trim();
+   const tidy=v=>String(v||'').replace(/\s+/g,' ').trim();
    const controls=[...document.querySelectorAll('input:not([type="hidden"]),textarea,select,[role="combobox"],[role="textbox"],button')].filter(vis);
    const label=e=>{
      const native=[...(e.labels||[])].map(x=>tidy(x.innerText)).filter(Boolean);
@@ -44,6 +44,7 @@ async function fillEducation(page){
  if(!educations.length)results.unresolved.push('No audited education records');
  if(!mapped.length)results.unresolved.push({reason:'No native-label Education inputs detected; inspect EDUCATION FIELD DISCOVERY'});
  console.log('EDUCATION FIELD DISCOVERY:',JSON.stringify(discovery));
+ console.log('EDUCATION MATCH STATUS:',JSON.stringify({records:educations.length,nativeFields:mapped.length,controls:discovery.visibleControlCount,relevant:discovery.relevant.length}));
  // Multiple cards with identical labels require an explicit card mapping
  // before writing. Never fill school A in school B's card.
  for(const [idx,record] of educations.entries()){
