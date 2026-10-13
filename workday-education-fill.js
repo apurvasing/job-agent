@@ -45,43 +45,74 @@ async function fillEducation(page){
  if(!mapped.length)results.unresolved.push({reason:'No native-label Education inputs detected; inspect EDUCATION FIELD DISCOVERY'});
  console.log('EDUCATION FIELD DISCOVERY:',JSON.stringify(discovery));
  console.log('EDUCATION MATCH STATUS:',JSON.stringify({records:educations.length,nativeFields:mapped.length,controls:discovery.visibleControlCount,relevant:discovery.relevant.length}));
- // Multiple cards with identical labels require an explicit card mapping
- // before writing. Never fill school A in school B's card.
- for(const [idx,record] of educations.entries()){
-  const values=[
-    {match:/^(school|university|institution)(?: name)?\*?$/i,value:record.school||record.institution||record.university},
-    {match:/^degree\*?$/i,value:record.degree},
-    {match:/^(field of study|major)\*?$/i,value:record.fieldOfStudy||record.field_of_study||record.major}
-  ];
-  for(const item of values){
-   if(!item.value)continue;
-   const fields=await page.evaluate(pattern=>{
-    const re=new RegExp(pattern,'i'),vis=e=>!!e.getClientRects().length;
-    return [...document.querySelectorAll('input:not([type="hidden"]),textarea')].filter(vis)
-      .filter(e=>[...(e.labels||[])].some(l=>re.test(l.innerText.trim())) ||
-       re.test(e.getAttribute('aria-label')||'')).map(e=>({label:e.labels?.[0]?.innerText||e.getAttribute('aria-label'),value:e.value}));
-   },item.match.source);
-   // When Workday renders two Education editors, map only by a previously
-   // filled and uniquely matching school. Never guess card order.
-   if(fields.length!==1||educations.length!==1){
-    results.unresolved.push({education:idx+1,field:item.match.source,
-      reason:'Education card not uniquely mapped; preserving existing data',
-      observedFields:fields.map(f=>({label:f.label,filled:!!f.value}))});
-    continue;
+ // Workday groups controls under Education 1 / Education 2 headings.
+ // Match each distinct card by its visible heading and its own input fields.
+ // Do not infer that a saved degree (Masters-Science) belongs to the MBA.
+ const cards=await page.evaluate(()=>{
+   const visible=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+   const tidy=v=>String(v||'').replace(/\\s+/g,' ').trim();
+   const titles=[...document.querySelectorAll('h2,h3,h4,h5,legend,[role="heading"],div,span')]
+     .filter(visible).filter(e=>/^Education\\s+\\d+$/i.test(tidy(e.innerText)));
+   const unique=[];
+   for(const t of titles){
+     if(unique.some(x=>x.contains(t)))continue;
+     unique.push(t);
    }
-   const current=fields[0].value.trim();
-   if(current&&norm(current)!==norm(item.value)){
-    results.unresolved.push({education:idx+1,field:fields[0].label,reason:'Conflicting existing value preserved'});
-    continue;
+   const result=[];
+   for(const h of unique){
+     let parent=null;
+     for(let p=h.parentElement,level=0;p&&level<10;p=p.parentElement,level++){
+       const fields=[...p.querySelectorAll('input')].filter(visible)
+         .filter(e=>[...(e.labels||[])].some(l=>/^School or University\\s*\\*?$/i.test(tidy(l.innerText))));
+       if(fields.length===1){parent=p;break;}
+       if(fields.length>1)break;
+     }
+     if(!parent)continue;
+     const number=Number(tidy(h.innerText).match(/\\d+/)?.[0]);
+     const key='education-'+number;
+     parent.setAttribute('data-jobagent-education-card',key);
+     const labels=[...parent.querySelectorAll('input')].filter(visible)
+       .map(e=>({labels:[...(e.labels||[])].map(l=>tidy(l.innerText)),filled:!!tidy(e.value)}));
+     const degree=[...parent.querySelectorAll('button')].filter(visible)
+       .filter(b=>[...(b.labels||[])].some(l=>/^Degree\\s*\\*?$/i.test(tidy(l.innerText))) ||
+         /^(Masters-Science|Select One)$/i.test(tidy(b.innerText)));
+     result.push({number,key,labels,degreeText:degree.map(b=>tidy(b.innerText)).slice(0,3)});
    }
-   if(current)continue;
-   const locator=page.getByLabel(item.match);
-   if(await locator.count()!==1){results.unresolved.push({field:item.match.source,reason:'Label locator not unique'});continue;}
-   await locator.fill(String(item.value));
-   const retained=await locator.inputValue();
-   if(norm(retained)===norm(item.value))results.filled.push(fields[0].label);
-   else results.unresolved.push({field:fields[0].label,reason:'Value not retained'});
-  }
+   return result;
+ });
+ results.cards=cards;
+ if(cards.length!==educations.length || new Set(cards.map(c=>c.number)).size!==educations.length){
+   results.unresolved.push({reason:'Education 1/2 containers not uniquely detected',cards});
+ }else{
+   for(const [index,record] of educations.entries()){
+     const card=cards.find(c=>c.number===index+1);
+     if(!card){results.unresolved.push({education:index+1,reason:'Education card missing'});continue;}
+     const root=page.locator('[data-jobagent-education-card="'+card.key+'"]');
+     for(const [label,value] of [
+       ['School or University',record.school||record.institution||record.university],
+       ['Field of Study',record.fieldOfStudy||record.field_of_study||record.major]
+     ]){
+       if(!value){results.unresolved.push({education:index+1,field:label,reason:'No explicit audited CV value'});continue;}
+       const fields=root.locator('input').filter({visible:true});
+       const candidates=[];
+       for(let j=0;j<await fields.count();j++){
+         const element=fields.nth(j);
+         const match=await element.evaluate((e,requested)=>[...(e.labels||[])]
+           .some(l=>l.innerText.trim().replace(/\\*$/,'').trim().toLowerCase()===requested.toLowerCase()),label);
+         if(match)candidates.push(element);
+       }
+       if(candidates.length!==1){results.unresolved.push({education:index+1,field:label,reason:'Card field not unique'});continue;}
+       const input=candidates[0],before=await input.inputValue();
+       if(before.trim()&&norm(before)!==norm(value)){
+         results.unresolved.push({education:index+1,field:label,reason:'Conflicting existing value preserved'});continue;
+       }
+       if(!before.trim())await input.fill(String(value),{timeout:5000});
+       const retained=await input.inputValue();
+       if(norm(retained)===norm(value))results.filled.push({education:index+1,field:label});
+       else results.unresolved.push({education:index+1,field:label,reason:'Field value not retained'});
+     }
+     results.unresolved.push({education:index+1,field:'Degree',reason:'Dropdown requires verified degree-option mapping',currentOptions:card.degreeText});
+   }
  }
  console.log('EDUCATION FILL REVIEW:',JSON.stringify(results));
  return results;
