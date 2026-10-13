@@ -428,9 +428,9 @@ async function run(){
     if(!prepared.valid)
       console.log('STOPPED: No job-specific audited CV; employment and education remain untouched.');
     else {
-      const entry=await require('./generic-experience-fill').fillFirstRecord(page,prepared);
+      const entry=await require('./generic-work-all').fillAllWork(page,prepared);
       console.log('WORK EXPERIENCE ENTRY:',JSON.stringify(entry));
-      console.log('Education and remaining employment records not yet automated; no navigation or submission.');
+      console.log('Education form entry not yet completed; no navigation or submission.');
     }
   }
   const verified=await snapshot(page);
