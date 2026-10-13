@@ -131,15 +131,41 @@ async function selectSkills(page,candidates){
    }
    const option=page.locator('[data-jobagent-skill-match="1"]');
    await option.click({timeout:4000});
-   await page.waitForTimeout(250);
-   // Selection must clear the search field or materialize an exact skill chip.
-   const verified=await page.evaluate(name=>{
-    const n=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-    const controls=[...document.querySelectorAll('[data-automation-id*="skill"],[data-automation-id*="tag"],[role="listitem"]')];
-    return controls.some(e=>n(e.innerText)===n(name));
-   },skill);
-   if(verified){results.added.push(skill);console.log('SKILL VERIFIED:',skill);}
-   else results.unresolved.push({skill,reason:'Suggestion clicked but selected chip not verified'});
+   // Workday may render selected skills as plain text with adjacent Remove
+   // controls, not as role=listitem chips. Inspect the Skills section only;
+   // search-results in the popup are NEVER proof a skill was selected.
+   let verification=null;
+   for(let attempt=0;attempt<8;attempt++){
+     verification=await page.evaluate(name=>{
+       const n=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+       const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+       const input=document.querySelector('[data-jobagent-skills-input="1"]');
+       if(!input)return {verified:false,reason:'skills input rerendered'};
+       const excluded=e=>!!e.closest('[role="listbox"],[role="option"],[data-automation-id*="promptOption"],[data-automation-id*="suggestion"],[data-jobagent-skill-match]');
+       let root=null;
+       for(let p=input.parentElement,i=0;p&&i<7;p=p.parentElement,i++){
+         const headings=[...p.querySelectorAll('h2,h3,h4,h5,legend,[role="heading"]')].filter(vis);
+         if(headings.some(h=>/^(skills|professional skills)$/i.test((h.innerText||'').trim()))){root=p;break;}
+       }
+       if(!root)root=input.closest('[data-automation-id*="skills"],section')||input.parentElement?.parentElement;
+       const candidates=[...root.querySelectorAll('span,div,li,button,[role="listitem"],[data-automation-id*="skill"]')]
+         .filter(vis).filter(e=>!excluded(e)&&n(e.innerText||'')===n(name));
+       const leaves=candidates.filter(e=>!candidates.some(o=>o!==e&&e.contains(o)));
+       const confirmed=leaves.filter(e=>{
+         const p=e.parentElement;
+         return !!p && [...p.querySelectorAll('button,[aria-label*="Remove"],[data-automation-id*="remove"]')]
+           .some(b=>vis(b)&&(/remove|delete|close|×|✕/i.test((b.getAttribute('aria-label')||'')+' '+(b.innerText||'')) ||
+             /remove|delete/i.test(b.getAttribute('data-automation-id')||'')));
+       });
+       return {verified:confirmed.length>0,selectedTextMatches:leaves.length,
+         removeLinkedMatches:confirmed.length,searchValue:input.value,
+         nearbyLabels:leaves.slice(0,3).map(e=>({tag:e.tagName,automation:e.getAttribute('data-automation-id')||'',parentTag:e.parentElement?.tagName}))};
+     },skill);
+     if(verification.verified)break;
+     await page.waitForTimeout(250);
+   }
+   if(verification?.verified){results.added.push(skill);console.log('SKILL VERIFIED:',skill);}
+   else results.unresolved.push({skill,reason:'Suggestion clicked but selected chip not verified',verification});
   }catch(e){results.unresolved.push({skill,reason:String(e.message||e).split('\n')[0]});}
  }
  console.log('SKILLS SELECTION RESULTS:',JSON.stringify(results));
