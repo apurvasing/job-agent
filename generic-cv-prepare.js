@@ -4,6 +4,44 @@ const {auditedCV}=require('./experience-audit');
 const canon=s=>String(s||'').replace(/\s+/g,' ').trim();
 // Match generate-cv.js safeFilename exactly, including collapsed separators.
 const pdfPart=s=>String(s||'').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_+|_+$/g,'');
+// Apply only the factual auditor's explicit replacement to an exact,
+// unique candidate-facing string, then require a fresh independent PASS.
+function repairAudit(work){
+ const cvPath=path.join(work,'tailored_cv.json'),auditPath=path.join(work,'cv_audit.json');
+ if(!fs.existsSync(cvPath)||!fs.existsSync(auditPath))return {done:false,reason:'Audit files missing'};
+ let cv,audit;
+ try{cv=JSON.parse(fs.readFileSync(cvPath,'utf8'));audit=JSON.parse(fs.readFileSync(auditPath,'utf8'));}catch{return {done:false,reason:'Audit files unreadable'};}
+ if(audit.status!=='FAIL'||!Array.isArray(audit.unsupportedClaims)||
+   audit.unsupportedClaims.length===0||audit.unsupportedClaims.length>3)
+   return {done:false,reason:'Audit has no bounded actionable replacements'};
+ const fields=['headline','profile','coreSkills','experience','education','certifications'];
+ const candidate=Object.fromEntries(fields.map(k=>[k,cv[k]]));
+ let raw=JSON.stringify(candidate);
+ let changes=0;
+ for(const item of audit.unsupportedClaims){
+  const claim=String(item.claim||'').trim().replace(/^[“”"']|[“”"']$/g,'');
+  const replacement=String(item.suggestedReplacement||'').trim();
+  if(!claim||!replacement||claim===replacement)return {done:false,reason:'Replacement missing or unchanged'};
+  // Replace only in actual text values; never modify keys, dates or JSON structure.
+  const matches=[];
+  const walk=(value,route=[])=>{
+   if(typeof value==='string'){if(value.includes(claim))matches.push(route);}
+   else if(Array.isArray(value))value.forEach((v,i)=>walk(v,[...route,i]));
+   else if(value&&typeof value==='object')Object.entries(value).forEach(([k,v])=>walk(v,[...route,k]));
+  };
+  walk(candidate);
+  if(matches.length!==1)return {done:false,reason:'Claim not uniquely present in candidate CV'};
+  let ref=candidate;const route=matches[0];
+  for(const segment of route.slice(0,-1))ref=ref[segment];
+  const last=route.at(-1);
+  ref[last]=ref[last].replace(claim,replacement);
+  changes++;
+ }
+ if(!changes)return {done:false,reason:'No replacements made'};
+ for(const field of fields)if(Object.prototype.hasOwnProperty.call(candidate,field))cv[field]=candidate[field];
+ fs.writeFileSync(cvPath,JSON.stringify(cv,null,2));
+ return {done:true,changes};
+}
 function prepareForJob(base,identity,state){
  if(!state.jobDescription||state.jobDescription.length<250)
    return {valid:false,reason:'Verified source JD is missing'};
@@ -49,6 +87,19 @@ function prepareForJob(base,identity,state){
    const p=cp.spawnSync(process.execPath,[script],{cwd:work,env,encoding:'utf8',
      timeout:180000,maxBuffer:1024*1024*8});
    if(p.status!==0){
+     if(script==='audit-cv.js'){
+       const repair=repairAudit(work);
+       if(repair.done){
+         const again=cp.spawnSync(process.execPath,['audit-cv.js'],{
+           cwd:work,env,encoding:'utf8',timeout:180000,maxBuffer:1024*1024*8});
+         if(again.status===0){
+           console.log('CV AUDIT REPAIR:',JSON.stringify({replacements:repair.changes,reaudit:'PASS'}));
+           continue;
+         }
+         return {valid:false,reason:'CV factual re-audit failed after repair',
+           diagnostic:String(again.stderr||again.stdout||'').slice(-1600)};
+       }
+     }
      return {valid:false,reason:script+' failed',diagnostic:String(p.stderr||p.stdout||'').slice(-1100)};
    }
  }
