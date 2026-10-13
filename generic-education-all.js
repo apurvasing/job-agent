@@ -124,8 +124,56 @@ async function fillEducation(page,prepared){
      yearStates.push(await el.inputValue()===years[j]);
     }
    }
+   // Select only an unambiguous exact degree option. Avoid guessing
+   // that an MBA equals a similarly named Workday catalog qualification.
+   let degreeSelection='not uniquely available';
+   const degreeButtons=root.locator('button:visible');
+   const choices=[];
+   for(let j=0;j<await degreeButtons.count();j++){
+    const b=degreeButtons.nth(j);
+    if(await b.evaluate(e=>[...(e.labels||[])].some(l=>/^Degree\\s*\\*?$/i.test(l.innerText.trim()))))
+      choices.push(b);
+   }
+   if(choices.length===1){
+    const button=choices[0];
+    const selected=(await button.innerText()).trim();
+    if(!/select one/i.test(selected)&&selected)degreeSelection='already selected: '+selected;
+    else {
+     await pause(page);
+     await button.click({timeout:6000});
+     await page.waitForTimeout(600);
+     const options=await page.evaluate(()=>{
+      const vis=e=>!!e.getClientRects().length;
+      const els=[...document.querySelectorAll('[role="option"],[role="menuitem"],[data-automation-id*="promptOption"]')].filter(vis);
+      document.querySelectorAll('[data-jobagent-edu-degree-choice]').forEach(e=>e.removeAttribute('data-jobagent-edu-degree-choice'));
+      return els.map((e,i)=>({i,text:(e.innerText||'').trim()})).filter(x=>x.text);
+     });
+     const aliases=/\\b(B\\.?Tech|Bachelor)/i.test(r.degree)?
+      ['Bachelor of Technology','B.Tech','Bachelors','Bachelor']: /\\b(MBA|Masters?|Master)/i.test(r.degree)?
+      ['Master of Business Administration','MBA','Masters','Master']: [r.degree];
+     const matches=options.filter(x=>aliases.some(a=>norm(a)===norm(x.text)));
+     if(matches.length===1){
+      const targetText=matches[0].text;
+      const count=await page.evaluate(text=>{
+       const vis=e=>!!e.getClientRects().length;
+       const n=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+       const hits=[...document.querySelectorAll('[role="option"],[role="menuitem"],[data-automation-id*="promptOption"]')]
+        .filter(vis).filter(e=>n(e.innerText)===n(text));
+       if(hits.length===1)hits[0].setAttribute('data-jobagent-edu-degree-choice','1');
+       return hits.length;
+      },targetText);
+      if(count===1){
+       await pause(page);
+       await page.locator('[data-jobagent-edu-degree-choice="1"]').click({timeout:6500});
+       await page.waitForTimeout(700);
+       degreeSelection=(await button.innerText()).trim();
+      }
+     }else degreeSelection='no unique exact option: '+options.map(x=>x.text).slice(0,15).join(' | ');
+     if(degreeSelection.startsWith('no unique'))await button.press('Escape').catch(()=>{});
+    }
+   }
    results.push({index:i+1,status:'partial',institution,
-     degreeSelection:'requires verified Workday dropdown selection',
+     degreeSelection,
      majorField:major?'found':'not present in this Workday form',
      schoolSelection:'typed; catalog commitment not verified',
      yearValuesRetained:yearStates});
