@@ -1,0 +1,68 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path');
+const {parseDateRange,mapWorkForm}=require('./workday-workfill');
+const {chooseMonthYear}=require('./workday-date-controls');
+const normalize=s=>String(s||'').replace(/\s+/g,' ').trim().toLowerCase();
+async function fillFirstRecord(page,prepared){
+ const cv=prepared.cv,work=prepared.work;
+ if(!work||!Array.isArray(cv.experience)||!cv.experience.length)
+   return {status:'blocked',reason:'No per-job audited employment source'};
+ const master=fs.readFileSync(path.join(work,'master_cv.txt'),'utf8');
+ const record=cv.experience[0];
+ if(!['company','title','dates'].every(k=>typeof record[k]==='string'&&record[k].trim()))
+   return {status:'blocked',reason:'Incomplete audited first employment record'};
+ if(!['company','title','dates'].every(k=>normalize(master).includes(normalize(record[k]))))
+   return {status:'blocked',reason:'First job employer/title/dates not exact in master CV; reconcile before entry'};
+ const dates=parseDateRange(record.dates);
+ if(!dates)return {status:'blocked',reason:'Unparseable date range'};
+ // Workday's two Add controls share identical names. Find exactly one under
+ // Work Experience rather than assuming that the first Add is employment.
+ const discovery=await page.evaluate(()=>{
+   const vis=e=>!!e.getClientRects().length;
+   const t=e=>String(e.innerText||'').replace(/\s+/g,' ').trim();
+   const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"],legend')]
+     .filter(vis).filter(e=>/^(Work Experience|Education|Resume\/CV)$/i.test(t(e)));
+   const adds=[...document.querySelectorAll('button,[role="button"]')]
+     .filter(vis).filter(e=>/^Add$/i.test(t(e)));
+   const matches=adds.filter(b=>{
+     const h=headings.filter(e=>!!(e.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING)).at(-1);
+     return h&&/^Work Experience$/i.test(t(h));
+   });
+   document.querySelectorAll('[data-jobagent-generic-work-add]').forEach(e=>e.removeAttribute('data-jobagent-generic-work-add'));
+   if(matches.length===1)matches[0].setAttribute('data-jobagent-generic-work-add','yes');
+   const open=[...document.querySelectorAll('input')].filter(vis).filter(e=>
+     [...(e.labels||[])].some(l=>/^Job Title\s*\*?$/i.test(t(l))));
+   return {matches:matches.length,open:open.length};
+ });
+ if(discovery.open>0)return {status:'blocked',reason:'Existing Work Experience editor detected; manual reconciliation required'};
+ if(discovery.matches!==1)return {status:'blocked',reason:'Work Experience Add not uniquely identified',discovery};
+ await page.locator('[data-jobagent-generic-work-add="yes"]').click({timeout:6000});
+ await page.waitForTimeout(300);
+ const fields=await mapWorkForm(page,false);
+ for(const name of ['Job Title','Company','Role Description','I currently work here'])
+   if(fields[name]?.count!==1)return {status:'partial',reason:'Opened work editor but '+name+' field not unique',fields};
+ const set=async(name,value)=>{
+   const key='[data-jobagent-work-'+name.toLowerCase().replace(/[^a-z]+/g,'-')+']';
+   const el=page.locator(key);
+   const existing=await el.inputValue();
+   if(normalize(existing)&&normalize(existing)!==normalize(value))throw Error(name+' contains conflicting value');
+   if(!normalize(existing))await el.fill(value);
+   if(normalize(await el.inputValue())!==normalize(value))throw Error(name+' failed verification');
+ };
+ try{
+   await set('Job Title',record.title);
+   await set('Company',record.company);
+   const description=(record.bullets||[]).join('\n').trim();
+   if(description)await set('Role Description',description);
+   const current=page.locator('[data-jobagent-work-i-currently-work-here]');
+   await current.setChecked(dates.current);
+   if((await current.isChecked())!==dates.current)throw Error('Current employment not retained');
+   await mapWorkForm(page,false);
+   const start=await chooseMonthYear(page,'start',dates.start);
+   const end=dates.current?{done:true}:await chooseMonthYear(page,'end',dates.end);
+   return {status:start.done&&end.done?'filled':'partial',
+     employer:record.company,position:record.title,dates:record.dates,
+     dateVerification:{start:start.done,end:end.done},submitted:false};
+ }catch(e){return {status:'partial',reason:String(e.message||e),submitted:false};}
+}
+module.exports={fillFirstRecord};
