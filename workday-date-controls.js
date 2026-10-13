@@ -112,6 +112,33 @@ async function fillNumericSpinbutton(page,label,pos,date){
    return {done:false,reason:'Numeric '+label+' was not committed',attrs};
  return {done:true,method:'numeric spinbutton committed and verified'};
 }
+async function slowPandoraDate(page,date){
+ // User-confirmed format 01/2010. Date is displayed as separate month/year fields.
+ if(date.month!==1||date.year!==2010)return {done:false,reason:'Not Jan 2010'};
+ const steps=[];
+ for(const [label,value,pos] of [['Month','01',0],['Year','2010',0]]){
+  const field=page.locator(loc(label,pos));
+  if(await field.count()!==1)return {done:false,reason:label+' not unique',steps};
+  const before=await field.inputValue().catch(()=>'');
+  if(matches(label,before,date)){steps.push({label,status:'already-correct'});continue;}
+  try{
+   // Do not click the spinbutton again after React re-renders it;
+   // first focus it once, then enter each digit with a human-like interval.
+   await field.focus({timeout:8000});
+   await field.press('ControlOrMeta+A',{timeout:5000});
+   await field.pressSequentially(value,{delay:240,timeout:12000});
+   await page.waitForTimeout(400);
+   const during=await field.inputValue().catch(()=>'');
+   await field.press('Tab',{timeout:5000});
+   await page.waitForTimeout(500);
+   const retained=await field.inputValue().catch(()=>'');
+   steps.push({label,before,during,retained});
+   if(!matches(label,retained,date))
+    return {done:false,reason:label+' did not retain user-confirmed value',steps};
+  }catch(e){return {done:false,reason:label+' slow input failed: '+String(e.message||e).split('\\n')[0].slice(0,130),steps};}
+ }
+ return {done:true,method:'slow 01/2010 keyboard entry verified',steps};
+}
 async function choose(page,label,pos,date,allowPandoraStartYearRepair=false){
  const field=page.locator(loc(label,pos));
  if(await field.count()!==1)return {done:false,reason:'Date input not unique: '+label};
@@ -194,6 +221,11 @@ async function choose(page,label,pos,date,allowPandoraStartYearRepair=false){
 async function chooseMonthYear(page,stage,date,allowPandoraStartYearRepair=false){
  if(!date?.month||!date?.year)return {done:false,reason:'CV date missing'};
  const pos=stage==='start'?0:1;
+ if(stage==='start'&&allowPandoraStartYearRepair&&date.year===2010&&date.month===1){
+   const slow=await slowPandoraDate(page,date);
+   if(slow.done)return slow;
+   return slow;
+ }
  const m=await choose(page,'Month',pos,date,allowPandoraStartYearRepair);
  if(!m.done)return {done:false,reason:'Month: '+m.reason,options:m.options,diagnostic:m.diagnostic,observed:m.observed,expected:m.expected,attempts:m.attempts};
  const y=await choose(page,'Year',pos,date,allowPandoraStartYearRepair);
