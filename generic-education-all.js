@@ -89,9 +89,17 @@ async function fillEducation(page,prepared){
    // report as unverified instead of claiming a persisted institution.
    const school=await field(/^(School or University|Institution|School)$/);
    const major=await field(/^(Field of Study|Major)$/);
-   if(!school||!major)throw Error('Education fields not unique');
-   if(!await school.inputValue())await school.fill(institution);
-   if(study&&!await major.inputValue())await major.fill(study);
+   if(!school)throw Error('School or University input not uniquely identifiable');
+   const observedSchool=await school.inputValue();
+   if(observedSchool&&norm(observedSchool)!==norm(institution))
+     throw Error('Different institution already entered; preserved');
+   if(!observedSchool)await school.fill(institution);
+   if(study&&major){
+     const observedMajor=await major.inputValue();
+     if(observedMajor&&norm(observedMajor)!==norm(study))
+       throw Error('Different field of study already entered; preserved');
+     if(!observedMajor)await major.fill(study);
+   }
    const yrInputs=root.locator('input[aria-label="Year"]:visible');
    const yearStates=[];
    if(await yrInputs.count()===2){
@@ -104,6 +112,7 @@ async function fillEducation(page,prepared){
    }
    results.push({index:i+1,status:'partial',institution,
      degreeSelection:'requires verified Workday dropdown selection',
+     majorField:major?'found':'not present in this Workday form',
      schoolSelection:'typed; catalog commitment not verified',
      yearValuesRetained:yearStates});
    break; // Do not add another card before the first catalog controls are verified.
