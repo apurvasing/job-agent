@@ -5,10 +5,14 @@ const {prepareForJob}=require('./generic-cv-prepare');
 const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const pause=p=>p.waitForTimeout(550);
 async function modal(page){
- const dialogs=page.locator('[role="dialog"]:visible,.jobs-easy-apply-modal:visible');
+ const dialogs=page.locator('dialog[open]:visible,[role="dialog"]:visible,.jobs-easy-apply-modal:visible');
  const n=await dialogs.count();
- if(n!==1)return {reason:'Easy Apply modal not uniquely detected',count:n};
- return {root:dialogs.first()};
+ if(n===1)return {root:dialogs.first()};
+ if(n>1){
+  const matching=dialogs.filter({has:page.locator('h2,h3').filter({hasText:/^Apply to /i})});
+  if(await matching.count()===1)return {root:matching.first()};
+ }
+ return {reason:'Application modal not uniquely detected',count:n};
 }
 async function fields(root){
  return root.evaluate(el=>{
@@ -52,7 +56,14 @@ async function run(page,base,identity,state,save){
   });
   if(!discovered.found)return {status:'blocked',reason:'No unique active-job Easy Apply button',discovery:discovered};
   await pause(page);
-  await page.locator('[data-jobagent-easy-apply-trigger="1"]').click({timeout:6000});
+  try{
+   await page.locator('[data-jobagent-easy-apply-trigger="1"]').click({timeout:6000});
+  }catch(e){
+   // A native dialog can mount between discovery and click. Never force a
+   // click through its overlay; resume the visible modal instead.
+   const concurrent=await modal(page);
+   if(!concurrent.root)return {status:'blocked',reason:'Apply click failed without a verified modal',detail:String(e.message||e).slice(0,220)};
+  }
   await pause(page);
  }
  const check=await modal(page);
@@ -60,7 +71,9 @@ async function run(page,base,identity,state,save){
  const root=check.root;
  const heading=await root.innerText();
  if(/application submitted|application sent/i.test(heading))return {status:'blocked',reason:'Already submitted'};
+ console.log('EASY APPLY MODAL VERIFIED:',JSON.stringify({jobId:identity.marker,heading:heading.slice(0,100)}));
  const prepared=prepareForJob(base,identity,{...state,sourceUrl:state.sourceUrl,detectedTitle:state.detectedTitle,employer:state.employer});
+ console.log('LINKEDIN CV PREPARATION:',JSON.stringify({ready:prepared.valid,reason:prepared.reason||null,diagnostic:prepared.diagnostic||null,pdf:prepared.pdf||null}));
  const cvResult={ready:prepared.valid,reason:prepared.reason||null,pdf:prepared.valid?path.basename(prepared.pdf):null};
  const result={status:'partial',jobId:identity.marker,title:state.detectedTitle,company:state.employer,
    cv:cvResult,steps:[],submitted:false};
