@@ -13,6 +13,24 @@ function prepareForJob(base,identity,state){
  if(prior.valid)return {valid:true,cv:prior.cv,reused:true};
  const work=path.join(base,'application_sessions','universal',identity.key,'cv');
  fs.mkdirSync(work,{recursive:true,mode:0o700});
+ const stored=path.join(work,'tailored_cv.json'),auditPath=path.join(work,'cv_audit.json'),
+   storedJob=path.join(work,'current_job.json');
+ if([stored,auditPath,storedJob].every(f=>fs.existsSync(f))){
+   try{
+     const oldJob=JSON.parse(fs.readFileSync(storedJob,'utf8'));
+     const oldCV=JSON.parse(fs.readFileSync(stored,'utf8'));
+     const oldAudit=JSON.parse(fs.readFileSync(auditPath,'utf8'));
+     const expectedPdf=path.join(work,'CV',company.replace(/[^a-z0-9]+/gi,'_'),
+       title.replace(/[^a-z0-9]+/gi,'_'),'Apurva_Singh_CV.pdf');
+     if(oldJob.description===state.jobDescription && oldJob.sourceJobId===req &&
+       oldJob.title===title && oldAudit.status==='PASS' &&
+       !(oldAudit.unsupportedClaims||[]).length &&
+       canon(oldCV.target?.role).toLowerCase()===title.toLowerCase() &&
+       fs.existsSync(expectedPdf))
+       return {valid:true,reused:true,cv:oldCV,pdf:expectedPdf,work};
+   }catch{}
+ }
+
  // The legacy CV tools are cwd-based. Give each job an isolated cwd so
  // a Nike generation never overwrites current_job/tailored_cv for GOC.
  for(const n of ['tailor-cv.js','audit-cv.js','validate-cv.js','generate-cv.js','master_cv.txt','profile.json']){
