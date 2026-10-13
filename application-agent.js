@@ -182,7 +182,18 @@ async function run(){
     chosen=candidates.find(c=>String(c.index)===String(target));
     if(!chosen)throw Error('JOB_AGENT_TAB does not identify a detected application tab.');
   }else if(candidates.length===1)chosen=candidates[0];
-  else throw Error('Multiple application tabs detected. Close unrelated tabs or set JOB_AGENT_TAB to the listed index.');
+  else {
+    // Choose a unique employer Workday application over source listings.
+    const formCandidates=candidates.filter(c=>c.platform!=='linkedin-listing');
+    const workdayForms=formCandidates.filter(c=>c.platform==='workday' &&
+      c.url.pathname.toLowerCase().includes('/apply'));
+    if(workdayForms.length===1)chosen=workdayForms[0];
+    else if(formCandidates.length===1)chosen=formCandidates[0];
+    else throw Error('Multiple application forms detected. Specify JOB_AGENT_TAB from BROWSER indices.');
+    console.log('AUTO-SELECTED EMPLOYER FORM:',JSON.stringify({
+      index:chosen.index,platform:chosen.platform,url:chosen.address,
+      totalApplicationTabs:candidates.length}));
+  }
   const {page,platform}=chosen,u=safeUrl(chosen.page.url());
   const identity=jobIdentity(u,platform);
   const file=path.join(SESSION_DIR,identity.key+'.json');
