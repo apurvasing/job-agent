@@ -139,23 +139,44 @@ async function fillAllWork(page,prepared){
    const evidence=require('./generic-work-location').workplace(r,master,work);
    let location=evidence.reason||'Not verified';
    if(evidence.value){
-    if(mapped.Location?.count!==1 || await field('Location').count()!==1)location='Location input absent; left unchanged';
-    else {
-     const el=field('Location'),before=await el.inputValue({timeout:3500});
-     if(before&&norm(before)!==norm(evidence.value))
-       throw Error('Conflicting existing workplace location; preserving it');
-     if(!before){
-      await el.scrollIntoViewIfNeeded();
-      await page.waitForTimeout(350);
-      await el.click({timeout:6500});
-      await el.pressSequentially(evidence.value,{delay:130,timeout:14000});
-      await page.waitForTimeout(400);
-      await el.press('Tab',{timeout:4000});
-      await page.waitForTimeout(300);
+    // Workday re-renders Location during blur. Reacquire from the selected
+    // card on every read; missing controls never invalidate completed jobs.
+    try{
+     const tagged=await page.evaluate(()=>{
+      const root=document.querySelector('[data-jobagent-work-entry-target="1"]');
+      if(!root)return 0;
+      const vis=e=>!!e.getClientRects().length;
+      const els=[...root.querySelectorAll('input,textarea')].filter(vis).filter(e=>
+        [...(e.labels||[])].some(l=>/^Location\\s*\\*?$/i.test(l.innerText.trim())) ||
+        /^Location\\s*\\*?$/i.test(e.getAttribute('aria-label')||''));
+      document.querySelectorAll('[data-jobagent-location-target]').forEach(e=>e.removeAttribute('data-jobagent-location-target'));
+      if(els.length===1)els[0].setAttribute('data-jobagent-location-target','1');
+      return els.length;
+     });
+     if(tagged!==1)location='Location input not uniquely identified';
+     else{
+      let el=page.locator('[data-jobagent-location-target="1"]');
+      const before=await el.inputValue({timeout:3500});
+      if(before&&norm(before)!==norm(evidence.value))location='Conflicting existing location preserved';
+      else{
+       if(!before){
+        await el.click({timeout:4500});
+        await el.pressSequentially(evidence.value,{delay:125,timeout:10000});
+        await page.waitForTimeout(450);
+        await el.press('Tab',{timeout:3000}).catch(()=>{});
+       }
+       const retained=await page.evaluate(()=>{
+        const root=document.querySelector('[data-jobagent-work-entry-target="1"]');
+        const els=[...(root?.querySelectorAll('input,textarea')||[])].filter(e=>
+          e.getClientRects().length&&([...(e.labels||[])].some(l=>/^Location\\s*\\*?$/i.test(l.innerText.trim()))||
+          /^Location\\s*\\*?$/i.test(e.getAttribute('aria-label')||'')));
+        return els.length===1?els[0].value:null;
+       });
+       location=norm(retained)===norm(evidence.value)?
+         'verified: '+evidence.value+' ('+evidence.source+')':'Location not retained or remounted';
+      }
      }
-     location=norm(await el.inputValue())===norm(evidence.value)?
-       'verified: '+evidence.value+' ('+evidence.source+')':'Workday did not retain location';
-    }
+    }catch(e){location='Location edit skipped: '+String(e.message||e).split('\\n')[0].slice(0,85);}
    }
    const current=field('I currently work here');
    await current.setChecked(date.current);
