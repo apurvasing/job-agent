@@ -13,14 +13,13 @@ async function cards(page){
   const all=[];
   for(const input of titles){
    let root;
-   for(let p=input.parentElement,n=0;p&&n<16;p=p.parentElement,n++){
+   for(let p=input.parentElement,n=0;p&&n<20;p=p.parentElement,n++){
     const els=[...p.querySelectorAll('input,textarea')].filter(vis);
     if(els.filter(e=>/^Job Title$/i.test(lab(e))).length!==1)continue;
     if(els.filter(e=>/^Company$/i.test(lab(e))).length!==1)continue;
-    // Current employment hides To month/year. Never insist on two pairs.
-    const month=els.filter(e=>/^Month$/i.test(lab(e)));
-    const year=els.filter(e=>/^Year$/i.test(lab(e)));
-    if(month.length<1||month.length>2||year.length!==month.length)continue;
+    // Do not rely on date input structure to recognize a Workday card:
+    // the "To" controls disappear for current employment, and Workday
+    // can render month/year widgets separately from their form inputs.
     root=p;break;
    }
    if(root&&!all.includes(root))all.push(root);
