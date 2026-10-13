@@ -399,6 +399,7 @@ async function run(){
       ?await require('./ai-form-fields').fillAI(page,profile)
       :await fillPersonal(page,profile);
     console.log('PERSONAL FIELD RESULTS:',JSON.stringify(personal));
+    console.log('COUNTRY CODE REVIEW:',JSON.stringify({status:'requires verified country and Workday dropdown selection',automated:false}));
   }
   const verified=await snapshot(page);
   const unresolved=verified.fields.filter(f=>f.required&&!f.filled).map(f=>f.label||f.automation);
