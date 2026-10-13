@@ -14,7 +14,9 @@ async function inspect(page){
    let root;
    for(let p=el.parentElement,i=0;p&&i<16;p=p.parentElement,i++){
     if([...p.querySelectorAll('input')].filter(vis).filter(e=>/^(School or University|Institution|School)$/i.test(label(e))).length!==1)continue;
-    if([...p.querySelectorAll('input')].filter(vis).filter(e=>/^(Field of Study|Major)$/i.test(label(e))).length!==1)continue;
+    // A new Workday Education card may initially expose only its School field.
+    // Do not discard a unique card just because dependent fields render later.
+    if([...p.querySelectorAll('input')].filter(vis).filter(e=>/^(Field of Study|Major)$/i.test(label(e))).length>1)continue;
     root=p;break;
    }
    if(root&&!cards.includes(root))cards.push(root);
