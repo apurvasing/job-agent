@@ -259,6 +259,13 @@ async function experience(page,deps,argv=[]){
       try{await openEducation(page);educationStatus='open-unverified';}
       catch(e){unresolved.push({section:'Education',reason:String(e.message||e)});}
     }
+    try{
+      const education=await require('./workday-education-fill').fillEducation(page);
+      if(education.unresolved.length)
+        unresolved.push({section:'Education',reason:'Education fields require verification',details:education.unresolved});
+    }catch(e){
+      unresolved.push({section:'Education',reason:'Education fill unavailable: '+String(e.message||e)});
+    }
     const skills=await inspectSkills(page);
     try{
       const suggested=await require('./workday-ai-skills').suggest();
