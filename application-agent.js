@@ -197,4 +197,4 @@ async function run(){
  }finally{await browser.close().catch(()=>{});}
 }
 if(require.main===module)run().catch(e=>{console.error('\nSTOPPED:',e.message);process.exitCode=1;});
-module.exports={ats,jobIdentity,stageOf};
+module.exports={ats,jobIdentity,stageOf,run};
