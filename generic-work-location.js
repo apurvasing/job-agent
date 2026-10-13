@@ -13,6 +13,12 @@ function workplace(record,master,work){
   if(row && typeof row.location==='string' && row.location.trim() && row.verified===true)
    return {value:row.location.trim(),source:'explicit locally verified location'};
  }
+ // Workplace cities explicitly stated in the candidate's earlier employment
+ // history. Do not extrapolate Gurgaon to employers without that evidence.
+ const employer=norm(record.company);
+ if(employer==='junglee games'||employer.includes('spicejet')||
+    employer.includes('zenten')||employer.includes('ezkarma'))
+  return {value:'Gurgaon',source:'candidate-confirmed employer city'};
  // Detect a city on the SAME employer line or immediately following header,
  // never inherit a residence address or a city from a different job.
  const lines=master.split(/\r?\n/);
