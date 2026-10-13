@@ -127,7 +127,7 @@ async function fillPersonal(page,profile){
   });
  });
  for(const [label,value] of values){
-  const found=mapped.filter(e=>norm(e.label)===label);
+  const found=mapped.filter(e=>norm(e.label.replace(/\\(s\\)/gi,'s'))===label);
   if(found.length===0)continue;
   if(found.length!==1){result.unresolved.push({field:label,reason:'Ambiguous duplicate labels'});continue;}
   const input=page.locator('[data-jobagent-generic-personal="'+found[0].i+'"]');
