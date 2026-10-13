@@ -26,7 +26,10 @@ async function fillAI(page,profile){
  for(const m of Array.isArray(parsed.matches)?parsed.matches:[]){
   const field=fields.find(f=>f.i===m.i);
   if(!field||field.filled||used.has(m.i)||!Object.hasOwn(facts,m.fact))continue;
+  // Semantic AI may interpret labels, but cannot edit employment, education,
+  // dates, job titles, qualification or credentials from profile facts.
   if(/country|territory|dial|calling|phone code|extension|otp|verification/i.test(field.label))continue;
+  if(/experience|employer|company|organization|position|job title|role|designation|education|university|college|school|degree|major|field of study|graduat|from date|to date|start date|end date|month|year|gpa|grade|certification/i.test(field.label))continue;
   if(m.fact==='phone'&&!/phone|mobile|contact number/i.test(field.label))continue;
   used.add(m.i);
   // Resolve against tagged, live DOM; never trust model-generated selectors.
