@@ -64,14 +64,14 @@ async function fillEducation(page){
  const yearFrom=value=>{
    if(typeof value==='number'&&value>=1950&&value<=2035)return String(value);
    if(typeof value==='string'){
-     const m=value.match(/(?:19|20)\\d{2}/);
+     const m=value.match(/(?:19|20)\d{2}/);
      if(m)return m[0];
    }
    return null;
  };
  const educationYears=record=>{
    const dates=record.dates||record.duration||record.period||'';
-   const range=typeof dates==='string'?[...dates.matchAll(/(?:19|20)\\d{2}/g)].map(m=>m[0]):[];
+   const range=typeof dates==='string'?[...dates.matchAll(/(?:19|20)\d{2}/g)].map(m=>m[0]):[];
    return {
      from:yearFrom(record.startYear||record.start_year||record.fromYear||record.from||record.startDate)||range[0]||null,
      to:yearFrom(record.endYear||record.end_year||record.toYear||record.to||record.endDate||record.graduationYear)||range[1]||null
