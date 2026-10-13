@@ -1,0 +1,112 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path');
+const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+async function inspect(page){
+ return page.evaluate(()=>{
+  const vis=e=>!!e.getClientRects().length;
+  const text=e=>String(e?.innerText||'').replace(/\s+/g,' ').trim();
+  const label=e=>[...(e.labels||[])].map(text).join(' ').replace(/\*$/,'').trim()||
+    (e.getAttribute('aria-label')||'').replace(/\*$/,'').trim();
+  const fields=[...document.querySelectorAll('input')].filter(vis);
+  const school=fields.filter(e=>/^(School or University|Institution|School)$/i.test(label(e)));
+  const cards=[];
+  for(const el of school){
+   let root;
+   for(let p=el.parentElement,i=0;p&&i<16;p=p.parentElement,i++){
+    if([...p.querySelectorAll('input')].filter(vis).filter(e=>/^(School or University|Institution|School)$/i.test(label(e))).length!==1)continue;
+    if([...p.querySelectorAll('input')].filter(vis).filter(e=>/^(Field of Study|Major)$/i.test(label(e))).length!==1)continue;
+    root=p;break;
+   }
+   if(root&&!cards.includes(root))cards.push(root);
+  }
+  document.querySelectorAll('[data-jobagent-generic-education-card]').forEach(e=>e.removeAttribute('data-jobagent-generic-education-card'));
+  const output=cards.map((e,i)=>{
+   e.setAttribute('data-jobagent-generic-education-card',String(i));
+   const inputs=[...e.querySelectorAll('input')].filter(vis);
+   const value=re=>inputs.find(x=>re.test(label(x)))?.value||'';
+   return {i,institution:value(/^(School or University|Institution|School)$/i),
+     specialization:value(/^(Field of Study|Major)$/i),years:inputs.filter(x=>/^Year$/i.test(label(x))).map(x=>x.value)};
+  });
+  const buttons=[...document.querySelectorAll('button')].filter(vis);
+  const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,[role="heading"]')].filter(vis).filter(e=>
+    /^(Work Experience|Education|Resume\/CV)$/i.test(text(e)));
+  const add=buttons.filter(b=>/^(Add|Add Another)$/i.test(text(b))).filter(b=>{
+   const previous=headings.filter(h=>!!(h.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING)).at(-1);
+   return previous&&text(previous)==='Education';
+  });
+  document.querySelectorAll('[data-jobagent-generic-edu-add]').forEach(e=>e.removeAttribute('data-jobagent-generic-edu-add'));
+  if(add.length===1)add[0].setAttribute('data-jobagent-generic-edu-add','1');
+  return {cards:output,addCount:add.length};
+ });
+}
+async function fillEducation(page,prepared){
+ const cv=prepared.cv,work=prepared.work;
+ if(!work||!Array.isArray(cv.education))return {status:'blocked',reason:'No audited job-specific education'};
+ const master=fs.readFileSync(path.join(work,'master_cv.txt'),'utf8');
+ const results=[];
+ for(let i=0;i<cv.education.length;i++){
+  const r=cv.education[i];
+  const institution=r.institution||r.school||r.university;
+  const study=r.specialization||r.fieldOfStudy||
+    (/(computer science|global management)/i.exec(r.degree||'')||[])[1]||'';
+  const years=String(r.dates||'').match(/(?:19|20)\d{2}/g)||[];
+  if(!institution||!r.degree||!norm(master).includes(norm(institution))||
+     !norm(master).includes(norm(r.degree))||!years.length){
+   results.push({index:i+1,status:'blocked',reason:'Education institution, degree or dates not verified in master CV'});break;
+  }
+  let state=await inspect(page);
+  let found=state.cards.filter(c=>norm(c.institution)===norm(institution));
+  if(found.length>1){results.push({index:i+1,status:'blocked',reason:'Duplicate institution cards'});break;}
+  let target=found[0];
+  if(!target){
+   const blank=state.cards.filter(c=>!c.institution&&!c.specialization);
+   if(blank.length>1){results.push({index:i+1,status:'blocked',reason:'Multiple blank Education cards'});break;}
+   if(!blank.length){
+    if(state.addCount!==1){results.push({index:i+1,status:'blocked',reason:'Education Add not uniquely mapped'});break;}
+    const priorCount=state.cards.length;
+    await page.locator('[data-jobagent-generic-edu-add="1"]').click({timeout:5000});
+    try{await page.waitForFunction(n=>[...document.querySelectorAll('input')].filter(e=>
+      e.getClientRects().length&&[...(e.labels||[])].some(l=>/^School or University\s*\*?$/i.test(l.innerText.trim()))).length>n,
+      priorCount,{timeout:9000});}
+    catch{results.push({index:i+1,status:'partial',reason:'Education editor did not render'});break;}
+    state=await inspect(page);
+   }
+   target=state.cards.find(c=>!c.institution&&!c.specialization);
+  }
+  if(!target){results.push({index:i+1,status:'blocked',reason:'Education editor not uniquely available'});break;}
+  const root=page.locator('[data-jobagent-generic-education-card="'+target.i+'"]');
+  const field=async re=>{
+    const el=root.locator('input:visible');
+    const arr=[];
+    for(let j=0;j<await el.count();j++)if(await el.nth(j).evaluate((e,pattern)=>
+      [...(e.labels||[])].some(l=>new RegExp(pattern,'i').test(l.innerText.trim().replace(/\*$/,''))),re.source))arr.push(el.nth(j));
+    return arr.length===1?arr[0]:null;
+  };
+  try{
+   // Typed Workday catalog school names may still require user selection;
+   // report as unverified instead of claiming a persisted institution.
+   const school=await field(/^(School or University|Institution|School)$/);
+   const major=await field(/^(Field of Study|Major)$/);
+   if(!school||!major)throw Error('Education fields not unique');
+   if(!await school.inputValue())await school.fill(institution);
+   if(study&&!await major.inputValue())await major.fill(study);
+   const yrInputs=root.locator('input[aria-label="Year"]:visible');
+   const yearStates=[];
+   if(await yrInputs.count()===2){
+    for(let j=0;j<Math.min(years.length,2);j++){
+     const el=yrInputs.nth(j),before=await el.inputValue();
+     if(before&&before!==years[j])throw Error('Existing education year conflicts with audited CV');
+     if(!before)await el.fill(years[j]);
+     yearStates.push(await el.inputValue()===years[j]);
+    }
+   }
+   results.push({index:i+1,status:'partial',institution,
+     degreeSelection:'requires verified Workday dropdown selection',
+     schoolSelection:'typed; catalog commitment not verified',
+     yearValuesRetained:yearStates});
+   break; // Do not add another card before the first catalog controls are verified.
+  }catch(e){results.push({index:i+1,status:'partial',reason:String(e.message||e).slice(0,150)});break;}
+ }
+ return {status:'partial',records:results,submitted:false};
+}
+module.exports={fillEducation};
