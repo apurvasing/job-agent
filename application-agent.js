@@ -127,7 +127,7 @@ async function fillPersonal(page,profile){
   });
  });
  for(const [label,value] of values){
-  const found=mapped.filter(e=>norm(e.label.replace(/\\(s\\)/gi,'s'))===label);
+  const found=mapped.filter(e=>norm(e.label.replace(/\(s\)/gi,'s').replace(/\*/g,''))===label);
   if(found.length===0)continue;
   if(found.length!==1){result.unresolved.push({field:label,reason:'Ambiguous duplicate labels'});continue;}
   const input=page.locator('[data-jobagent-generic-personal="'+found[0].i+'"]');
@@ -371,6 +371,7 @@ async function run(){
   }
   if(stage==='information'){
     const profile=loadProfile();
+    console.log('FORM FILL MODE:',process.env.OPENAI_API_KEY?'AI semantic mapping':'rule-based fallback; OPENAI_API_KEY missing');
     const personal=process.env.OPENAI_API_KEY
       ?await require('./ai-form-fields').fillAI(page,profile)
       :await fillPersonal(page,profile);
