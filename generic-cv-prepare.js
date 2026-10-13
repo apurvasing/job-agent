@@ -2,6 +2,8 @@
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
 const {auditedCV}=require('./experience-audit');
 const canon=s=>String(s||'').replace(/\s+/g,' ').trim();
+// Match generate-cv.js safeFilename exactly, including collapsed separators.
+const pdfPart=s=>String(s||'').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_+|_+$/g,'');
 function prepareForJob(base,identity,state){
  if(!state.jobDescription||state.jobDescription.length<250)
    return {valid:false,reason:'Verified source JD is missing'};
@@ -20,8 +22,8 @@ function prepareForJob(base,identity,state){
      const oldJob=JSON.parse(fs.readFileSync(storedJob,'utf8'));
      const oldCV=JSON.parse(fs.readFileSync(stored,'utf8'));
      const oldAudit=JSON.parse(fs.readFileSync(auditPath,'utf8'));
-     const expectedPdf=path.join(work,'CV',company.replace(/[^a-z0-9]+/gi,'_'),
-       title.replace(/[^a-z0-9]+/gi,'_'),'Apurva_Singh_CV.pdf');
+     const expectedPdf=path.join(work,'CV',pdfPart(company),
+       pdfPart(title),'Apurva_Singh_CV.pdf');
      if(oldJob.description===state.jobDescription && oldJob.sourceJobId===req &&
        oldJob.title===title && oldAudit.status==='PASS' &&
        !(oldAudit.unsupportedClaims||[]).length &&
@@ -59,9 +61,9 @@ function prepareForJob(base,identity,state){
     canon(cv.target?.role).toLowerCase()!==title.toLowerCase()||
     canon(cv.target?.company).toLowerCase()!==company.toLowerCase())
    return {valid:false,reason:'Generated CV target or factual audit invalid',diagnostic:{auditStatus:audit.status,unsupported:(audit.unsupportedClaims||[]).slice(0,4),expected:{role:title,company},actual:cv.target||null}};
- const pdf=path.join(work,'CV',company.replace(/[^a-z0-9]+/gi,'_'),
-   title.replace(/[^a-z0-9]+/gi,'_'),'Apurva_Singh_CV.pdf');
- if(!fs.existsSync(pdf))return {valid:false,reason:'Audited PDF missing'};
+ const pdf=path.join(work,'CV',pdfPart(company),
+   pdfPart(title),'Apurva_Singh_CV.pdf');
+ if(!fs.existsSync(pdf))return {valid:false,reason:'Audited PDF missing',diagnostic:{expected:pdf,cvDirectory:path.join(work,'CV'),generatedFolders:fs.existsSync(path.join(work,'CV'))?fs.readdirSync(path.join(work,'CV')).slice(0,12):[]}};
  return {valid:true,cv,pdf,work,reused:false};
 }
 module.exports={prepareForJob};
