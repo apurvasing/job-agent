@@ -178,12 +178,12 @@ async function run(page,base,identity,state,save){
     options:[...e.options].map(o=>({value:o.value,text:o.text.trim()}))
    })).catch(()=>null);
    if(!current)continue;
-   const chosen=!!current.value && !/^(select|choose|please select)(\\s|$)/i.test(current.label);
+   const chosen=!!current.value && !/^(select|choose|please select)(\s|$)/i.test(current.label);
    if(chosen)continue;
    const label=norm(f.label);
    const desired=/phone country code/.test(label)?
-      current.options.filter(o=>/india.*\\+91|\\+91.*india|^\\+91$/.test(o.text.toLowerCase())):
-      /^country\\b/.test(label)?current.options.filter(o=>/^india$/i.test(o.text)):[];
+      current.options.filter(o=>/india.*\+91|\+91.*india|^\+91$/.test(o.text.toLowerCase())):
+      /^country\b/.test(label)?current.options.filter(o=>/^india$/i.test(o.text)):[];
    if(desired.length===1 && desired[0].value){
     await select.selectOption(desired[0].value,{timeout:5000});
     await pause(page);
