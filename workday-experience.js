@@ -142,10 +142,26 @@ async function openEducation(page){
   const candidates=before.adds.filter(a=>a.section==='education');
   if(candidates.length!==1)
     stop('Education Add is not uniquely identified: '+JSON.stringify({headings:before.sectionHeadings,adds:before.adds}));
-  const trigger=page.locator('[data-jobagent-experience-add="'+candidates[0].index+'"]');
-  if(await trigger.count()!==1||!await trigger.isVisible()||!await trigger.isEnabled())
-    stop('Education Add is not uniquely available.');
-  await trigger.click({timeout:7000});
+  // React can re-render a button after mapExperience tags it. Re-map
+  // and reacquire instead of using a stale DOM marker. Never click an
+  // unscoped Add or an Add Another.
+  let opened=false,observed=[];
+  for(let attempt=0;attempt<3;attempt++){
+    const current=await mapExperience(page);
+    const choices=current.adds.filter(a=>a.section==='education');
+    observed.push({attempt,choices:choices.length,adds:current.adds});
+    if(choices.length!==1)break;
+    const trigger=page.locator('[data-jobagent-experience-add="'+choices[0].index+'"]');
+    if(await trigger.count()!==1 || !await trigger.isVisible() || !await trigger.isEnabled()){
+      await page.waitForTimeout(300);
+      continue;
+    }
+    await trigger.click({timeout:7000});
+    opened=true;
+    break;
+  }
+  if(!opened)stop('Education Add unavailable or changed after remapping; no Add clicked. '+
+    JSON.stringify(observed));
   await page.waitForTimeout(350);
   const after=await mapExperience(page);
   console.log('EDUCATION EDITOR OPENED:',JSON.stringify(after));
