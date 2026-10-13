@@ -102,7 +102,7 @@ async function fillEducation(page){
        for(let j=0;j<await fields.count();j++){
          const element=fields.nth(j);
          const match=await element.evaluate((e,requested)=>[...(e.labels||[])]
-           .some(l=>l.innerText.trim().replace(/\\*$/,'').trim().toLowerCase()===requested.toLowerCase()),label);
+           .some(l=>l.innerText.trim().replace(/\*$/,'').trim().toLowerCase()===requested.toLowerCase()),label);
          if(match)candidates.push(element);
        }
        if(candidates.length!==1){results.unresolved.push({education:index+1,field:label,reason:'Card field not unique'});continue;}
