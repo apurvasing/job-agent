@@ -104,7 +104,10 @@ async function fillPersonal(page,profile){
  const fullName=String(profile.fullName||'').trim().split(/\s+/);
  const values=new Map([
  ['first name',fullName.length>=2?fullName[0]:null],
+ ['given name',fullName.length>=2?fullName[0]:null],
+ ['given names',fullName.length>=2?fullName[0]:null],
  ['last name',fullName.length>=2?fullName.slice(1).join(' '):null],
+ ['family name',fullName.length>=2?fullName.slice(1).join(' '):null],
  ['email',profile.email],['email address',profile.email],
  ['phone',profile.phone],['phone number',profile.phone],['mobile phone',profile.phone]
  ].filter(([,v])=>v).map(([k,v])=>[k,String(v)]));
@@ -366,13 +369,14 @@ async function run(){
       'Human verification needed':'Already submitted');
     return;
   }
-  const unresolved=s.fields.filter(f=>f.required&&!f.filled).map(f=>f.label||f.automation);
   if(stage==='information'){
     const personal=await fillPersonal(page,loadProfile());
     console.log('PERSONAL FIELD RESULTS:',JSON.stringify(personal));
   }
+  const verified=await snapshot(page);
+  const unresolved=verified.fields.filter(f=>f.required&&!f.filled).map(f=>f.label||f.automation);
   console.log('STAGE REVIEW:',JSON.stringify({
-    stage,requiredPending:unresolved,fields:s.fields.length,
+    stage,requiredPending:unresolved,fields:verified.fields.length,
     resumeVerified:!!state.resumePath,jobDescriptionVerified:!!state.jobDescription,
     navigationAllowed:false,submitted:false}));
   console.log('STOPPED BEFORE CONTINUE OR SUBMIT. All new-job CV and screening answers require job-specific verification.');
