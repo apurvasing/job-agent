@@ -166,6 +166,29 @@ async function run(page,base,identity,state,save){
     upload='failed: '+String(e.message||e).split('\\n')[0].slice(0,150);
    }
   }else upload='not-on-resume-step';
+  // Native LinkedIn selects are often prepopulated, or use a placeholder
+  // option with an empty value. Fill only the verified India defaults.
+  const beforeSelections=await fields(r);
+  for(const f of beforeSelections){
+   if(f.type!=='select-one')continue;
+   const select=r.locator('[data-jobagent-linkedin-field="'+f.i+'"]');
+   if(await select.count()!==1)continue;
+   const current=await select.evaluate(e=>({
+    value:e.value, label:e.options[e.selectedIndex]?.text?.trim()||'',
+    options:[...e.options].map(o=>({value:o.value,text:o.text.trim()}))
+   })).catch(()=>null);
+   if(!current)continue;
+   const chosen=!!current.value && !/^(select|choose|please select)(\\s|$)/i.test(current.label);
+   if(chosen)continue;
+   const label=norm(f.label);
+   const desired=/phone country code/.test(label)?
+      current.options.filter(o=>/india.*\\+91|\\+91.*india|^\\+91$/.test(o.text.toLowerCase())):
+      /^country\\b/.test(label)?current.options.filter(o=>/^india$/i.test(o.text)):[];
+   if(desired.length===1 && desired[0].value){
+    await select.selectOption(desired[0].value,{timeout:5000});
+    await pause(page);
+   }
+  }
   const after=await fields(r);
   for(const f of after){
    if(['radio','checkbox','select-one'].includes(f.type)&&f.required){
@@ -173,7 +196,7 @@ async function run(page,base,identity,state,save){
     let selected=false;
     if(await currentField.count()===1){
      selected=await currentField.evaluate(e=>e.tagName==='SELECT'?
-       e.selectedIndex>=0&&!!e.value&& !/^(select|choose)(\\s|$)/i.test(e.options[e.selectedIndex]?.text||''):
+       e.selectedIndex>=0&&!!e.value&& !/^(select|choose|please select)(\s|$)/i.test(e.options[e.selectedIndex]?.text||''):
        e.checked).catch(()=>false);
     }
     if(!selected)unresolved.push('Selection requires review: '+(f.label||f.type));
