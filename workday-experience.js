@@ -298,9 +298,10 @@ async function experience(page,deps,argv=[]){
     try{
       const educationCards=await page.evaluate(()=>{
         const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
-        const field=e=>[...(e.labels||[])].some(l=>/^School or University\s*\\*?$/i.test(l.innerText.trim()));
+        const field=e=>[...(e.labels||[])].some(l=>/^School or University\s*\*?$/i.test(l.innerText.trim()));
         return [...document.querySelectorAll('input')].filter(e=>vis(e)&&field(e)).length;
       });
+      console.log('EDUCATION SECOND-CARD CHECK:',JSON.stringify({visibleSchoolEditors:educationCards}));
       if(educationCards===1){
         const add=await page.evaluate(()=>{
           const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
@@ -325,7 +326,7 @@ async function experience(page,deps,argv=[]){
             await page.waitForTimeout(350);
             const count=await page.evaluate(()=>[...document.querySelectorAll('input')]
               .filter(e=>!!e.getClientRects().length && [...(e.labels||[])]
-                .some(l=>/^School or University\s*\\*?$/i.test(l.innerText.trim()))).length);
+                .some(l=>/^School or University\s*\*?$/i.test(l.innerText.trim()))).length);
             if(count===2){
               console.log('EDUCATION 2 OPENED: unique Education Add Another; no page navigation.');
               const second=await require('./workday-education-fill').fillEducation(page);
@@ -334,6 +335,8 @@ async function experience(page,deps,argv=[]){
             }else unresolved.push({section:'Education',reason:'Education Add Another clicked but two editors not verified',count});
           }else unresolved.push({section:'Education',reason:'Education Add Another is hidden or disabled',add});
         }else unresolved.push({section:'Education',reason:'Education Add Another not uniquely identified',add});
+      }else if(educationCards!==2){
+        unresolved.push({section:'Education',reason:'Unable to determine opened Education cards',visibleSchoolEditors:educationCards});
       }
     }catch(e){unresolved.push({section:'Education',reason:'Second education card could not be safely opened: '+String(e.message||e)});}
     const skills=await inspectSkills(page);
