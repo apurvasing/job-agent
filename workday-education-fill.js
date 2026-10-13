@@ -139,9 +139,26 @@ async function fillEducation(page){
        if(before.trim()&&norm(before)!==norm(value)){
          results.unresolved.push({education:index+1,field:label,reason:'Conflicting existing value preserved'});continue;
        }
-       if(!before.trim())await input.fill(String(value),{timeout:5000});
+       try{
+         if(!before.trim())await input.fill(String(value),{timeout:5000});
+       }catch(e){
+         results.unresolved.push({education:index+1,field:label,reason:'Input unavailable; other fields will still be attempted',error:String(e.message||e).split('\\n')[0]});
+         continue;
+       }
        const retained=await input.inputValue();
-       if(norm(retained)===norm(value))results.filled.push({education:index+1,field:label});
+       if(norm(retained)===norm(value)){
+         if(label==='School or University'){
+           // A Workday search box displaying typed text is not confirmation
+           // that a catalog institution was actually selected.
+           const ui=await input.evaluate(e=>({
+             searchBox:e.getAttribute('data-automation-id')==='searchBox',
+             value:e.value,expanded:e.getAttribute('aria-expanded'),
+             invalid:e.getAttribute('aria-invalid')
+           }));
+           results.unresolved.push({education:index+1,field:label,
+             reason:'University name visible but catalog selection not independently verified',searchBox:ui.searchBox});
+         }else results.filled.push({education:index+1,field:label});
+       }
        else results.unresolved.push({education:index+1,field:label,reason:'Field value not retained'});
      }
      // Independent education dates: never let school autocomplete failure
@@ -166,7 +183,7 @@ async function fillEducation(page){
          }catch(e){results.unresolved.push({education:index+1,field:name+' Year',reason:String(e.message||e).split('\\n')[0]});}
        }
      }
-     results.unresolved.push({education:index+1,field:'Degree',reason:'Dropdown requires verified degree-option mapping',cvDegree:record.degree||record.qualification||null,currentOptions:card.degreeText});
+     results.unresolved.push({education:index+1,field:'Degree',reason:'Dropdown needs a verified matching qualification; existing selection preserved',cvDegree:record.degree||record.qualification||null,currentOptions:card.degreeText});
    }
  }
  console.log('EDUCATION FILL REVIEW:',JSON.stringify(results));
