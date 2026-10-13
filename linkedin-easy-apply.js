@@ -237,7 +237,22 @@ async function run(page,base,identity,state,save){
   if(safe.length!==1){result.reason='No unique intermediate Next/Continue';break;}
   const next=r.getByRole('button',{name:/^(Next|Continue)$/i});
   if(await next.count()!==1||!await next.isEnabled()){result.reason='Next not uniquely enabled';break;}
-  await pause(page);await next.click({timeout:7000});await page.waitForTimeout(850);
+  await pause(page);
+  try{
+   await next.click({timeout:7000});
+   await page.waitForTimeout(850);
+  }catch(e){
+   console.log('NEXT CLICK BLOCKED:',String(e.message||e).split('\\n')[0]);
+   if(handoffs<3 && await humanHandoff(['Click Next manually in Chrome, then return to Terminal'])){
+    handoffs++;
+    // Human may already have navigated to the next modal step.
+    // Reinspect live state on the next iteration rather than clicking again.
+    await pause(page);
+    continue;
+   }
+   result.reason='Next could not be clicked; manual handoff declined or unavailable';
+   break;
+  }
  }
  result.reason ||= 'Maximum safe step count reached';
  result.status='review-needed';
