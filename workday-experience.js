@@ -298,13 +298,13 @@ async function experience(page,deps,argv=[]){
     try{
       const educationCards=await page.evaluate(()=>{
         const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
-        const field=e=>[...(e.labels||[])].some(l=>/^School or University\\s*\\*?$/i.test(l.innerText.trim()));
+        const field=e=>[...(e.labels||[])].some(l=>/^School or University\s*\\*?$/i.test(l.innerText.trim()));
         return [...document.querySelectorAll('input')].filter(e=>vis(e)&&field(e)).length;
       });
       if(educationCards===1){
         const add=await page.evaluate(()=>{
           const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
-          const t=e=>String(e.innerText||e.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim();
+          const t=e=>String(e.innerText||e.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim();
           const buttons=[...document.querySelectorAll('button,[role="button"]')].filter(vis)
             .filter(e=>/^Add Another$/i.test(t(e)));
           const sections=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"],legend,span,strong')]
@@ -325,7 +325,7 @@ async function experience(page,deps,argv=[]){
             await page.waitForTimeout(350);
             const count=await page.evaluate(()=>[...document.querySelectorAll('input')]
               .filter(e=>!!e.getClientRects().length && [...(e.labels||[])]
-                .some(l=>/^School or University\\s*\\*?$/i.test(l.innerText.trim()))).length);
+                .some(l=>/^School or University\s*\\*?$/i.test(l.innerText.trim()))).length);
             if(count===2){
               console.log('EDUCATION 2 OPENED: unique Education Add Another; no page navigation.');
               const second=await require('./workday-education-fill').fillEducation(page);
