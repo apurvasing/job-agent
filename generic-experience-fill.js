@@ -69,6 +69,10 @@ async function fillFirstRecord(page,prepared){
    await set('Company',record.company);
    const description=(record.bullets||[]).join('\n').trim();
    if(description)await set('Role Description',description);
+   const location=typeof record.location==='string'?record.location:
+     typeof record.workLocation==='string'?record.workLocation:'';
+   if(location&&normalize(master).includes(normalize(location))&&fields.Location?.count===1)
+     await set('Location',location);
    const current=page.locator('[data-jobagent-work-i-currently-work-here]');
    await current.setChecked(dates.current);
    if((await current.isChecked())!==dates.current)throw Error('Current employment not retained');
