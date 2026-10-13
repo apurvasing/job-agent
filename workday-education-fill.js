@@ -213,7 +213,31 @@ async function fillEducation(page){
          }catch(e){results.unresolved.push({education:index+1,field:name+' Year',reason:String(e.message||e).split('\\n')[0]});}
        }
      }
-     results.unresolved.push({education:index+1,field:'Degree',reason:'Dropdown needs a verified matching qualification; existing selection preserved',cvDegree:record.degree||record.qualification||null,currentOptions:card.degreeText});
+     // Inspect the bounded Degree dropdown, but do not choose an unverified
+     // equivalence (e.g. Masters-Science is not Global Management).
+     let degreeOptions=[];
+     try{
+       const buttons=root.locator('button:visible');
+       const matches=[];
+       for(let j=0;j<await buttons.count();j++){
+         const candidate=buttons.nth(j);
+         const ok=await candidate.evaluate(e=>[...(e.labels||[])]
+           .some(l=>/^Degree\\s*\\*?$/i.test(l.innerText.trim())));
+         if(ok)matches.push(candidate);
+       }
+       if(matches.length===1){
+         await matches[0].click({timeout:3500});
+         await page.waitForTimeout(250);
+         degreeOptions=await page.evaluate(()=>{
+           const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+           return [...document.querySelectorAll('[role="option"],[role="menuitem"],[data-automation-id*="promptOption"]')]
+             .filter(vis).map(e=>(e.innerText||'').trim()).filter(Boolean).slice(0,50);
+         });
+         await matches[0].press('Escape').catch(()=>{});
+       }
+     }catch(e){degreeOptions=[String(e.message||e).split('\\n')[0]];}
+     results.unresolved.push({education:index+1,field:'Degree',reason:'Dropdown needs verified qualification match; current selection preserved',
+       cvDegree:record.degree||record.qualification||null,currentOptions:card.degreeText,availableOptions:degreeOptions});
    }
  }
  console.log('EDUCATION FILL REVIEW:',JSON.stringify(results));
