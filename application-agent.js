@@ -406,15 +406,28 @@ async function run(){
     const module=require('./experience-audit');
     const inspected=await module.inspectExperience(page);
     const cvCheck=module.auditedCV(BASE,identity,state);
+    const prepared=cvCheck.valid?{valid:true,cv:cvCheck.cv,reused:true}:
+      require('./generic-cv-prepare').prepareForJob(BASE,identity,state);
+    if(prepared.valid){
+      state.resumePath=prepared.pdf||state.resumePath;
+      state.auditedCVPath=prepared.work?path.join(prepared.work,'tailored_cv.json'):state.auditedCVPath;
+      saveSession(file,state);
+    }
+    console.log('JOB-SPECIFIC CV:',JSON.stringify({
+      ready:prepared.valid,reused:prepared.reused||false,
+      pdf:prepared.pdf||null,reason:prepared.reason||null,
+      diagnostic:prepared.diagnostic||null
+    }));
     console.log('EXPERIENCE AND EDUCATION REVIEW:',JSON.stringify({
-      job:identity.marker,cvReady:cvCheck.valid,cvReason:cvCheck.reason||null,
+      job:identity.marker,cvReady:prepared.valid,cvReason:prepared.reason||null,
       visibleHeadings:inspected.headers,controls:inspected.controls,
-      educationRecords:cvCheck.valid?cvCheck.cv.education?.length||0:null,
-      workRecords:cvCheck.valid?cvCheck.cv.experience?.length||cvCheck.cv.workExperience?.length||0:null,
+      educationRecords:prepared.valid?prepared.cv.education?.length||0:null,
+      workRecords:prepared.valid?prepared.cv.experience?.length||prepared.cv.workExperience?.length||0:null,
       filled:false,submitted:false
     }));
-    if(!cvCheck.valid)
-      console.log('STOPPED: No job-specific audited Nike CV; never reuse GOC experience or education.');
+    if(!prepared.valid)
+      console.log('STOPPED: No job-specific audited CV; employment and education remain untouched.');
+    else console.log('AUDITED CV READY. Employment/education entry requires bounded field mapping; nothing submitted.');
   }
   const verified=await snapshot(page);
   const unresolved=verified.fields.filter(f=>f.required&&!f.filled).map(f=>f.label||f.automation);
