@@ -60,6 +60,23 @@ async function fillEducation(page){
    if(/global management/i.test(joined))return 'Global Management';
    return null;
  };
+
+ const yearFrom=value=>{
+   if(typeof value==='number'&&value>=1950&&value<=2035)return String(value);
+   if(typeof value==='string'){
+     const m=value.match(/(?:19|20)\\d{2}/);
+     if(m)return m[0];
+   }
+   return null;
+ };
+ const educationYears=record=>{
+   const dates=record.dates||record.duration||record.period||'';
+   const range=typeof dates==='string'?[...dates.matchAll(/(?:19|20)\\d{2}/g)].map(m=>m[0]):[];
+   return {
+     from:yearFrom(record.startYear||record.start_year||record.fromYear||record.from||record.startDate)||range[0]||null,
+     to:yearFrom(record.endYear||record.end_year||record.toYear||record.to||record.endDate||record.graduationYear)||range[1]||null
+   };
+ };
  const cards=await page.evaluate(()=>{
    const visible=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
    const tidy=v=>String(v||'').replace(/\s+/g,' ').trim();
@@ -126,6 +143,28 @@ async function fillEducation(page){
        const retained=await input.inputValue();
        if(norm(retained)===norm(value))results.filled.push({education:index+1,field:label});
        else results.unresolved.push({education:index+1,field:label,reason:'Field value not retained'});
+     }
+     // Independent education dates: never let school autocomplete failure
+     // prevent attempting the other CV-supported inputs.
+     const years=educationYears(record);
+     const yearInputs=await root.locator('input[aria-label="Year"]:visible').count();
+     if(yearInputs!==2){
+       results.unresolved.push({education:index+1,field:'Dates',reason:'Start/end year controls not uniquely mapped',yearInputs});
+     }else{
+       for(const [position,name,target] of [[0,'From',years.from],[1,'To',years.to]]){
+         if(!target){results.unresolved.push({education:index+1,field:name+' Year',reason:'No explicit audited year'});continue;}
+         try{
+           const input=root.locator('input[aria-label="Year"]:visible').nth(position);
+           const before=await input.inputValue();
+           if(before.trim()&&before.trim()!==target){
+             results.unresolved.push({education:index+1,field:name+' Year',reason:'Conflicting year preserved',observed:before,expected:target});continue;
+           }
+           if(!before.trim()){await input.fill(target,{timeout:4000});await input.press('Tab',{timeout:3000});}
+           const retained=await input.inputValue();
+           if(retained.trim()===target)results.filled.push({education:index+1,field:name+' Year'});
+           else results.unresolved.push({education:index+1,field:name+' Year',reason:'Year not retained',expected:target,observed:retained});
+         }catch(e){results.unresolved.push({education:index+1,field:name+' Year',reason:String(e.message||e).split('\\n')[0]});}
+       }
      }
      results.unresolved.push({education:index+1,field:'Degree',reason:'Dropdown requires verified degree-option mapping',cvDegree:record.degree||record.qualification||null,currentOptions:card.degreeText});
    }
