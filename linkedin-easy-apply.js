@@ -1,0 +1,106 @@
+'use strict';
+// LinkedIn Easy Apply: job-bound, resumable, no final Submit/consent.
+const fs=require('node:fs'),path=require('node:path');
+const {prepareForJob}=require('./generic-cv-prepare');
+const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const pause=p=>p.waitForTimeout(550);
+async function modal(page){
+ const dialogs=page.locator('[role="dialog"]:visible,.jobs-easy-apply-modal:visible');
+ const n=await dialogs.count();
+ if(n!==1)return {reason:'Easy Apply modal not uniquely detected',count:n};
+ return {root:dialogs.first()};
+}
+async function fields(root){
+ return root.evaluate(el=>{
+  const vis=e=>!!e.getClientRects().length;
+  const info=e=>{
+   const labels=[...(e.labels||[])].map(x=>(x.innerText||'').trim()).filter(Boolean);
+   return labels[0]||e.getAttribute('aria-label')||e.closest('.fb-dash-form-element')?.querySelector('label')?.innerText||'';
+  };
+  const inputs=[...el.querySelectorAll('input,select,textarea')].filter(vis).filter(e=>e.type!=='hidden');
+  inputs.forEach((e,i)=>e.setAttribute('data-jobagent-linkedin-field',String(i)));
+  return inputs.map((e,i)=>({i,label:info(e).replace(/\\s+/g,' ').trim(),type:e.type||e.tagName.toLowerCase(),
+    value:String(e.value||'').slice(0,90),required:e.required||e.getAttribute('aria-required')==='true'}));
+ });
+}
+async function run(page,base,identity,state,save){
+ if(!state.jobDescription||state.descriptionHash!==require('node:crypto').createHash('sha256').update(state.jobDescription).digest('hex'))
+  return {status:'blocked',reason:'Job description identity/hash not verified'};
+ const opened=await modal(page);
+ if(!opened.root){
+  const actions=page.getByRole('button',{name:/^Easy Apply$/i});
+  if(await actions.count()!==1)return {status:'blocked',reason:'Easy Apply trigger not unique'};
+  await pause(page);await actions.click({timeout:6000});await pause(page);
+ }
+ const check=await modal(page);
+ if(!check.root)return {status:'blocked',reason:check.reason};
+ const root=check.root;
+ const heading=await root.innerText();
+ if(/application submitted|application sent/i.test(heading))return {status:'blocked',reason:'Already submitted'};
+ const prepared=prepareForJob(base,identity,{...state,sourceUrl:state.sourceUrl,detectedTitle:state.detectedTitle,employer:state.employer});
+ const cvResult={ready:prepared.valid,reason:prepared.reason||null,pdf:prepared.valid?path.basename(prepared.pdf):null};
+ const result={status:'partial',jobId:identity.marker,title:state.detectedTitle,company:state.employer,
+   cv:cvResult,steps:[],submitted:false};
+ if(!prepared.valid)return {...result,status:'blocked',reason:'No audited job-specific CV'};
+ state.resumePath=prepared.pdf;save();
+ const profilePath=path.join(base,'profile.json');
+ let profile={};
+ if(fs.existsSync(profilePath)){try{profile=JSON.parse(fs.readFileSync(profilePath,'utf8')).personal||{};}catch{}}
+ const person={
+  email:profile.email, 'email address':profile.email,
+  'phone number':profile.phone, 'mobile phone number':profile.phone,'mobile phone':profile.phone,
+  'first name':String(profile.fullName||'').split(' ')[0],
+  'last name':String(profile.fullName||'').split(' ').slice(1).join(' ')
+ };
+ // Never auto-answer screening questions/EEO questions from an inferred value.
+ for(let step=0;step<8;step++){
+  const current=await modal(page);
+  if(!current.root){result.reason='Modal closed unexpectedly';break;}
+  const r=current.root,inputs=await fields(r),filled=[],unresolved=[];
+  for(const f of inputs){
+   if(f.type==='file'||f.type==='checkbox'||f.type==='radio'||f.type==='select-one')continue;
+   const key=norm(f.label).replace(/\\s*\\*$/,'');
+   const val=person[key];
+   if(!val){if(f.required&&!f.value)unresolved.push(f.label||'Unlabelled required field');continue;}
+   if(f.value){if(norm(f.value)!==norm(val))unresolved.push('Conflicting '+f.label);continue;}
+   const loc=r.locator('[data-jobagent-linkedin-field="'+f.i+'"]');
+   if(await loc.count()!==1)continue;
+   try{
+    await loc.click({timeout:4000});
+    await loc.pressSequentially(String(val),{delay:110,timeout:16000});
+    await pause(page);
+    if(norm(await loc.inputValue())===norm(val))filled.push(f.label);
+    else unresolved.push('Not retained: '+f.label);
+   }catch(e){unresolved.push(f.label+': '+String(e.message).split('\\n')[0].slice(0,70));}
+  }
+  let upload='already-present';
+  const text=await r.innerText();
+  if(!text.includes(path.basename(prepared.pdf))){
+   const files=r.locator('input[type="file"]');
+   const n=await files.count();
+   if(n===1){
+    try{
+     await files.setInputFiles(prepared.pdf,{timeout:7000});await pause(page);
+     upload=(await r.innerText()).includes(path.basename(prepared.pdf))?'listed':'selected-unverified';
+    }catch(e){upload='failed: '+String(e.message).slice(0,90);}
+   }else upload=n===0?'no-file-control':'ambiguous-file-controls';
+  }
+  const after=await fields(r);
+  for(const f of after){
+   if(f.required&&!f.value&&!['file','checkbox','radio'].includes(f.type)&&!unresolved.includes(f.label))
+    unresolved.push(f.label);
+  }
+  const labels=await r.locator('button:visible').allTextContents();
+  result.steps.push({step:step+1,filled,unresolved,upload,buttons:labels.map(x=>x.trim()).filter(Boolean).slice(-12)});
+  // Stop before final Review and Submit, Submit application, or unknown steps.
+  const safe=labels.filter(x=>/^(Next|Continue)$/i.test(x.trim()));
+  if(unresolved.length||safe.length!==1){result.reason=unresolved.length?'Unresolved required fields':'No unique intermediate Next/Continue';break;}
+  const next=r.getByRole('button',{name:/^(Next|Continue)$/i});
+  if(await next.count()!==1||!await next.isEnabled()){result.reason='Next not uniquely enabled';break;}
+  await pause(page);await next.click({timeout:7000});await page.waitForTimeout(850);
+ }
+ result.reason ||= 'Maximum safe step count reached';
+ result.status='review-needed';
+ return result;
+}
+module.exports={run};
