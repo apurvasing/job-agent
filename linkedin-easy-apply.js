@@ -28,9 +28,32 @@ async function run(page,base,identity,state,save){
   return {status:'blocked',reason:'Job description identity/hash not verified'};
  const opened=await modal(page);
  if(!opened.root){
-  const actions=page.getByRole('button',{name:/^Easy Apply$/i});
-  if(await actions.count()!==1)return {status:'blocked',reason:'Easy Apply trigger not unique'};
-  await pause(page);await actions.click({timeout:6000});await pause(page);
+  // LinkedIn can render an Easy Apply control in sticky headers, sidebars,
+  // and recommended-job cards. Prefer the active job-details pane.
+  const discovered=await page.evaluate(()=>{
+   const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+   const text=e=>String(e.innerText||e.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim();
+   const all=[...document.querySelectorAll('button')].filter(vis).filter(e=>/^Easy Apply$/i.test(text(e)));
+   const roots=['.jobs-search__job-details--container','.jobs-details','.job-details-jobs-unified-top-card',
+     '.jobs-unified-top-card','main'];
+   document.querySelectorAll('[data-jobagent-easy-apply-trigger]').forEach(e=>e.removeAttribute('data-jobagent-easy-apply-trigger'));
+   for(const sel of roots){
+    const matches=all.filter(e=>!!e.closest(sel));
+    if(matches.length===1){
+     matches[0].setAttribute('data-jobagent-easy-apply-trigger','1');
+     return {found:true,scope:sel,total:all.length};
+    }
+   }
+   if(all.length===1){
+    all[0].setAttribute('data-jobagent-easy-apply-trigger','1');
+    return {found:true,scope:'unique-visible',total:1};
+   }
+   return {found:false,total:all.length};
+  });
+  if(!discovered.found)return {status:'blocked',reason:'No unique active-job Easy Apply button',discovery:discovered};
+  await pause(page);
+  await page.locator('[data-jobagent-easy-apply-trigger="1"]').click({timeout:6000});
+  await pause(page);
  }
  const check=await modal(page);
  if(!check.root)return {status:'blocked',reason:check.reason};
