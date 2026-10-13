@@ -155,8 +155,38 @@ async function fillEducation(page){
              value:e.value,expanded:e.getAttribute('aria-expanded'),
              invalid:e.getAttribute('aria-invalid')
            }));
+           // Workday search inputs need a committed suggestion, not text alone.
+           // Enter triggers options in this tenant. Select only ONE exact
+           // candidate, never a similar institution.
+           let selected=false,options=[];
+           if(ui.searchBox){
+             await input.press('Enter',{timeout:2500}).catch(()=>{});
+             for(let retry=0;retry<10;retry++){
+               const found=await page.evaluate(expected=>{
+                 const n=x=>String(x||'').normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+                 const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+                 document.querySelectorAll('[data-jobagent-edu-option]').forEach(e=>e.removeAttribute('data-jobagent-edu-option'));
+                 const elements=[...document.querySelectorAll('[role="option"],[data-automation-id*="promptOption"],[data-automation-id*="searchResult"],[data-automation-id*="menuItem"]')].filter(vis);
+                 const matches=elements.filter(e=>n(e.innerText||e.getAttribute('aria-label'))===n(expected));
+                 const leaves=matches.filter(e=>!matches.some(o=>o!==e&&e.contains(o)));
+                 const targets=[...new Set(leaves.map(e=>e.closest('[role="option"],[data-automation-id*="promptOption"],[data-automation-id*="searchResult"],[data-automation-id*="menuItem"]')||e))];
+                 if(targets.length===1)targets[0].setAttribute('data-jobagent-edu-option','1');
+                 return {count:targets.length,choices:elements.map(e=>(e.innerText||'').trim().slice(0,90)).filter(Boolean).slice(0,8)};
+               },value);
+               options=found.choices;
+               if(found.count===1){
+                 try{await page.locator('[data-jobagent-edu-option="1"]').click({timeout:3000});selected=true;}catch{}
+                 break;
+               }
+               if(found.count>1||options.some(x=>/^No Items\\.?$/i.test(x)))break;
+               await page.waitForTimeout(250);
+             }
+           }
+           // A clicked suggestion is still not proof of a committed school.
+           // Report for review until a distinct selected-moniker UI is found.
            results.unresolved.push({education:index+1,field:label,
-             reason:'University name visible but catalog selection not independently verified',searchBox:ui.searchBox});
+             reason:selected?'Exact university suggestion clicked; persisted selection not verified':'University suggestion unavailable or ambiguous',
+             searchBox:ui.searchBox,options});
          }else results.filled.push({education:index+1,field:label});
        }
        else results.unresolved.push({education:index+1,field:label,reason:'Field value not retained'});
