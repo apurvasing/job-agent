@@ -131,8 +131,19 @@ async function fillEducation(page,prepared){
    const choices=[];
    for(let j=0;j<await degreeButtons.count();j++){
     const b=degreeButtons.nth(j);
-    if(await b.evaluate(e=>[...(e.labels||[])].some(l=>/^Degree\s*\*?$/i.test(l.innerText.trim()))))
-      choices.push(b);
+    if(await b.evaluate(e=>{
+      const lbl=[...(e.labels||[])].some(l=>/^Degree\s*\*?$/i.test(l.innerText.trim()));
+      const aria=(e.getAttribute('aria-label')||'')+' '+(e.getAttribute('data-automation-id')||'');
+      return lbl||/degree/i.test(aria);
+    }))choices.push(b);
+   }
+   // Some Workday select buttons have no linked <label>; use the sole
+   // Select One button only within this verified Education card.
+   if(choices.length===0){
+     for(let j=0;j<await degreeButtons.count();j++){
+       const b=degreeButtons.nth(j);
+       if(/^Select One$/i.test((await b.innerText()).trim()))choices.push(b);
+     }
    }
    if(choices.length===1){
     const button=choices[0];
