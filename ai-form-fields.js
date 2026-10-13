@@ -15,12 +15,15 @@ async function fillAI(page,profile){
   return elems.map((e,i)=>{e.setAttribute('data-jobagent-ai-input',String(i));return {i,label:[...(e.labels||[])].map(x=>x.innerText.trim()).join(' ')||e.getAttribute('aria-label')||'',type:e.type,filled:!!e.value};});
  });
  if(!process.env.OPENAI_API_KEY)return {filled:[],skipped:'OPENAI_API_KEY absent'};
- const result=await new OpenAI({apiKey:process.env.OPENAI_API_KEY}).responses.create({
-  model:process.env.FORM_AGENT_MODEL||'gpt-6-luna',
+ let result;
+ try { result=await new OpenAI({apiKey:process.env.OPENAI_API_KEY}).responses.create({
+  model:process.env.FORM_AGENT_MODEL||'gpt-4.1-mini',
   input:[{role:'system',content:'Return only JSON {"matches":[{"i":0,"fact":"givenName"}]}. Match unfilled form labels to provided fact keys. Never map phone to country code. Skip uncertain fields. Do not invent facts.'},
   {role:'user',content:JSON.stringify({fields,facts:Object.keys(facts)})}],
   max_output_tokens:1000
- });
+ }); } catch(e) {
+  return {filled:[],unresolved:[],skipped:'AI request failed: '+String(e.message||e).slice(0,180)};
+ }
  let parsed;try{parsed=JSON.parse(result.output_text);}catch{return {filled:[],skipped:'Invalid AI mapping response'};}
  const filled=[],unresolved=[],used=new Set();
  for(const m of Array.isArray(parsed.matches)?parsed.matches:[]){
