@@ -19,7 +19,7 @@ async function fields(root){
   };
   const inputs=[...el.querySelectorAll('input,select,textarea')].filter(vis).filter(e=>e.type!=='hidden');
   inputs.forEach((e,i)=>e.setAttribute('data-jobagent-linkedin-field',String(i)));
-  return inputs.map((e,i)=>({i,label:info(e).replace(/\\s+/g,' ').trim(),type:e.type||e.tagName.toLowerCase(),
+  return inputs.map((e,i)=>({i,label:info(e).replace(/\s+/g,' ').trim(),type:e.type||e.tagName.toLowerCase(),
     value:String(e.value||'').slice(0,90),required:e.required||e.getAttribute('aria-required')==='true'}));
  });
 }
@@ -59,7 +59,7 @@ async function run(page,base,identity,state,save){
   const r=current.root,inputs=await fields(r),filled=[],unresolved=[];
   for(const f of inputs){
    if(f.type==='file'||f.type==='checkbox'||f.type==='radio'||f.type==='select-one')continue;
-   const key=norm(f.label).replace(/\\s*\\*$/,'');
+   const key=norm(f.label).replace(/\s*\\*$/,'');
    const val=person[key];
    if(!val){if(f.required&&!f.value)unresolved.push(f.label||'Unlabelled required field');continue;}
    if(f.value){if(norm(f.value)!==norm(val))unresolved.push('Conflicting '+f.label);continue;}
