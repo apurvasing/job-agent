@@ -190,19 +190,37 @@ async function run(){
   if(prior&&(prior.identity.host!==identity.host||prior.identity.marker!==identity.marker||
     prior.identity.platform!==identity.platform))
     throw Error('Job identity mismatch with existing session. No changes made.');
+  // Reconnect employer portal to a previously verified LinkedIn external handoff.
+  // Bind only a unique, exact destination origin+path, never fuzzy title matches.
+  let linkedSource=null;
+  if(platform!=='linkedin-listing'&&fs.existsSync(SESSION_DIR)){
+    const matches=fs.readdirSync(SESSION_DIR).filter(n=>n.endsWith('.json'))
+      .map(n=>({file:path.join(SESSION_DIR,n),data:readSession(path.join(SESSION_DIR,n))}))
+      .filter(x=>x.data?.identity?.platform==='linkedin-listing'&&
+        x.data.handoff?.status==='external-open'&&
+        x.data.handoff.destinationOrigin===u.origin&&
+        x.data.handoff.destinationPath===u.pathname&&
+        x.data.jobDescription&&x.data.descriptionHash===sha(x.data.jobDescription));
+    if(matches.length>1)throw Error('Ambiguous LinkedIn-to-employer source association. No fill.');
+    linkedSource=matches[0]?.data||null;
+  }
   const s=await snapshot(page),stage=stageOf(s);
   const title=s.heads[0]||s.title;
   const state={
     schema:1,identity,sourceUrl:u.origin+u.pathname,
     detectedTitle:title,stage,updatedAt:new Date().toISOString(),
-    resumePath:prior?.resumePath||null,jobDescription:prior?.jobDescription||null,
+    resumePath:prior?.resumePath||null,
+    jobDescription:prior?.jobDescription||linkedSource?.jobDescription||null,
+    sourceLinkedInJobId:prior?.sourceLinkedInJobId||linkedSource?.identity.marker||null,
+    sourceDescriptionHash:prior?.sourceDescriptionHash||linkedSource?.descriptionHash||null,
     lastPageFields:s.fields.length,submitted:stage==='submitted',history:prior?.history||[]
   };
   state.history=[...state.history.slice(-19),{at:state.updatedAt,stage,url:state.sourceUrl}];
   saveSession(file,state);
   console.log('APPLICATION SESSION:',JSON.stringify({
     job:identity,sourceUrl:state.sourceUrl,title,stage,
-    resumed:!!prior,sessionFile:file,submitted:state.submitted},null,2));
+    resumed:!!prior,linkedInSourceJobId:state.sourceLinkedInJobId,
+    sessionFile:file,submitted:state.submitted},null,2));
   if(platform==='linkedin-listing'){
     // Extract from live page before clicking Apply, including expanded descriptions.
     const capture=async()=>page.evaluate(()=>{
