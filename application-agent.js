@@ -15,6 +15,7 @@ const safeUrl=value=>{try{const u=new URL(value);return u.protocol==='https:'?u:
 const denied=new Set(['google.com','linkedin.com','indeed.com','naukri.com']);
 function ats(u){
   const h=u.hostname.toLowerCase(),p=u.pathname.toLowerCase();
+  if(h.endsWith('.linkedin.com') && /^\/jobs\/view\/\d+\/?$/.test(p))return 'linkedin-listing';
   if(h.endsWith('.myworkdayjobs.com'))return 'workday';
   if(h.includes('greenhouse.io'))return 'greenhouse';
   if(h.includes('lever.co'))return 'lever';
@@ -30,7 +31,9 @@ function ats(u){
 function jobIdentity(u,platform){
   let marker='';
   const pathname=decodeURIComponent(u.pathname);
-  if(platform==='workday'){
+  if(platform==='linkedin-listing'){
+    marker=pathname.match(/\/jobs\/view\/(\d+)/i)?.[1]||'';
+  }else if(platform==='workday'){
     const m=pathname.match(/\/job\/([^?#]+?)(?:\/apply(?:\/.*)?)?$/i);
     marker=m?m[1]:'';
   }else if(platform==='greenhouse'){
@@ -200,6 +203,33 @@ async function run(){
   console.log('APPLICATION SESSION:',JSON.stringify({
     job:identity,sourceUrl:state.sourceUrl,title,stage,
     resumed:!!prior,sessionFile:file,submitted:state.submitted},null,2));
+  if(platform==='linkedin-listing'){
+    const listing=await page.evaluate(()=>{
+      const tidy=s=>String(s||'').replace(/\\s+/g,' ').trim();
+      const title=tidy(document.querySelector('h1')?.innerText||document.title).slice(0,240);
+      const jd=[...document.querySelectorAll('.jobs-description__content,.jobs-box__html-content,[class*="jobs-description"],[data-test-job-description]')]
+        .map(e=>tidy(e.innerText)).sort((a,b)=>b.length-a.length)[0]||'';
+      const visible=e=>!!e.getClientRects().length;
+      const actions=[...document.querySelectorAll('button,a')].filter(visible)
+        .map(e=>({text:tidy(e.innerText||e.getAttribute('aria-label')),tag:e.tagName,
+          href:e.tagName==='A'?e.href:''})).filter(x=>/^(easy apply|apply)$/i.test(x.text));
+      return {title,jd,actions};
+    });
+    if(listing.jd.length>=250){
+      state.jobDescription=listing.jd;
+      state.descriptionHash=sha(listing.jd);
+    }
+    state.detectedTitle=listing.title;
+    saveSession(file,state);
+    console.log('LINKEDIN JOB HANDOFF:',JSON.stringify({
+      jobId:identity.marker,sourceUrl:state.sourceUrl,title:listing.title,
+      jdCaptured:!!state.jobDescription,jdCharacters:state.jobDescription?.length||0,
+      actions:listing.actions.map(a=>({label:a.text,
+        kind:a.href?'external-or-link':'in-page'})),
+      sessionFile:file,submitted:false},null,2));
+    console.log('PAUSED: LinkedIn listing captured. Easy Apply and external-portal handoff require a dedicated verified adapter; no buttons clicked.');
+    return;
+  }
   if(s.expired||s.login||s.verification||stage==='submitted'){
     console.log('PAUSED:',s.expired?'Job closed':s.login?'Sign-in needed':s.verification?
       'Human verification needed':'Already submitted');
