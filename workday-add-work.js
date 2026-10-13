@@ -119,6 +119,7 @@ async function correctStrictTitles(page,records){
  const state=await inspectWorkCards(page);
  const targets=[];
  for(const card of state.cards){
+   if(!card.company&&!card.title)continue; // Keep one blank Add Another entry for resumption.
    const matches=records.map((r,i)=>({r,i})).filter(x=>identityMatch(card,x.r));
    if(matches.length!==1)
      fail('Cannot safely correct role title; ambiguous company/title identity. '+
