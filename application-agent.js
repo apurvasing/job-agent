@@ -218,6 +218,29 @@ async function run(){
     if(matches.length>1)throw Error('Ambiguous LinkedIn-to-employer source association. No fill.');
     linkedSource=matches[0]?.data||null;
   }
+  // Recover LinkedIn JD for a uniquely matching employer requisition,
+  // even when the earlier Apply redirect opened asynchronously.
+  if(platform==='workday' && !linkedSource){
+    const req=u.pathname.match(/(?:_|\/)(R-\d+)(?:\/|$)/i)?.[1]||'';
+    const listed=pages.filter(p=>safeUrl(p.url())?.hostname.endsWith('.linkedin.com')&&
+      safeUrl(p.url())?.pathname.startsWith('/jobs/view/'));
+    if(req && listed.length===1 && fs.existsSync(SESSION_DIR)){
+      const candidates=fs.readdirSync(SESSION_DIR).filter(n=>n.endsWith('.json'))
+        .map(n=>readSession(path.join(SESSION_DIR,n)))
+        .filter(x=>x?.identity?.platform==='linkedin-listing' && x.jobDescription &&
+          x.descriptionHash===sha(x.jobDescription));
+      if(candidates.length===1){
+        const candidate=candidates[0];
+        const listingTitle=String(candidate.detectedTitle||'').toLowerCase();
+        const portalTitle=decodeURIComponent(u.pathname).toLowerCase().replace(/[-_]+/g,' ');
+        const terms=listingTitle.split(/\W+/).filter(t=>t.length>3&&!['linkedin','nike'].includes(t));
+        if(terms.length>=3 && terms.filter(t=>portalTitle.includes(t)).length>=3){
+          linkedSource=candidate;
+          console.log('LINKEDIN SOURCE RECONCILED:',JSON.stringify({jobId:candidate.identity.marker,req}));
+        }
+      }
+    }
+  }
   const s=await snapshot(page),stage=stageOf(s);
   const title=s.heads[0]||s.title;
   const state={
