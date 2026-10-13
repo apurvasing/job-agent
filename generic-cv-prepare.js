@@ -58,7 +58,7 @@ function prepareForJob(base,identity,state){
  if(audit.status!=='PASS'||(audit.unsupportedClaims||[]).length||
     canon(cv.target?.role).toLowerCase()!==title.toLowerCase()||
     canon(cv.target?.company).toLowerCase()!==company.toLowerCase())
-   return {valid:false,reason:'Generated CV target or factual audit invalid'};
+   return {valid:false,reason:'Generated CV target or factual audit invalid',diagnostic:{auditStatus:audit.status,unsupported:(audit.unsupportedClaims||[]).slice(0,4),expected:{role:title,company},actual:cv.target||null}};
  const pdf=path.join(work,'CV',company.replace(/[^a-z0-9]+/gi,'_'),
    title.replace(/[^a-z0-9]+/gi,'_'),'Apurva_Singh_CV.pdf');
  if(!fs.existsSync(pdf))return {valid:false,reason:'Audited PDF missing'};
