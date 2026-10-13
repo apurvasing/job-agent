@@ -165,7 +165,27 @@ async function selectSkills(page,candidates){
      await page.waitForTimeout(250);
    }
    if(verification?.verified){results.added.push(skill);console.log('SKILL VERIFIED:',skill);}
-   else results.unresolved.push({skill,reason:'Suggestion clicked but selected chip not verified',verification});
+   else {
+     const state=await page.evaluate(()=>{
+       const input=document.querySelector('[data-jobagent-skills-input="1"]');
+       const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+       let p=input,levels=[];
+       for(let i=0;p&&i<7;i++,p=p.parentElement){
+         const buttons=[...p.querySelectorAll('button')].filter(vis)
+           .map(e=>({text:(e.innerText||'').trim().slice(0,70),aria:e.getAttribute('aria-label')||'',auto:e.getAttribute('data-automation-id')||''})).slice(0,12);
+         levels.push({depth:i,automation:p.getAttribute('data-automation-id')||'',
+           text:(p.innerText||'').trim().slice(0,500),buttons});
+       }
+       return levels;
+     });
+     results.unresolved.push({skill,reason:'Suggestion clicked but selected chip not verified',verification,
+       sectionDiagnostic:results.sectionDiagnostic?undefined:state});
+     results.sectionDiagnostic=true;
+     // Stop after first uncertain click: repeating all 32 risks duplicate
+     // entries when Workday's selected-chip layout is unknown.
+     console.log('SKILLS UNVERIFIED: stopped after first click for DOM review.');
+     break;
+   }
   }catch(e){results.unresolved.push({skill,reason:String(e.message||e).split('\n')[0]});}
  }
  console.log('SKILLS SELECTION RESULTS:',JSON.stringify(results));
