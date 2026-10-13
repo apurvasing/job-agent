@@ -17,7 +17,7 @@ async function fillAI(page,profile){
  if(!process.env.OPENAI_API_KEY)return {filled:[],skipped:'OPENAI_API_KEY absent'};
  let result;
  try { result=await new OpenAI({apiKey:process.env.OPENAI_API_KEY}).responses.create({
-  model:process.env.FORM_AGENT_MODEL||'gpt-4.1-mini',
+  model:process.env.FORM_AGENT_MODEL||'gpt-6-luna',
   input:[{role:'system',content:'Return only JSON {"matches":[{"i":0,"fact":"givenName"}]}. Match unfilled form labels to provided fact keys. Never map phone to country code. Skip uncertain fields. Do not invent facts.'},
   {role:'user',content:JSON.stringify({fields,facts:Object.keys(facts)})}],
   max_output_tokens:1000
