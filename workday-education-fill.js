@@ -18,8 +18,32 @@ async function fillEducation(page){
   }).filter(f=>/school|university|institution|degree|field of study|major|education|graduation|year|gpa/i.test(f.label));
   return fields;
  });
- const results={records:educations.length,fields:mapped,filled:[],unresolved:[]};
+ const discovery=await page.evaluate(()=>{
+   const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+   const tidy=v=>String(v||'').replace(/\\s+/g,' ').trim();
+   const controls=[...document.querySelectorAll('input:not([type="hidden"]),textarea,select,[role="combobox"],[role="textbox"],button')].filter(vis);
+   const label=e=>{
+     const native=[...(e.labels||[])].map(x=>tidy(x.innerText)).filter(Boolean);
+     const by=t=>t&&document.getElementById(t)?.innerText;
+     const texts=[...native,e.getAttribute('aria-label'),by(e.getAttribute('aria-labelledby')),e.getAttribute('placeholder')];
+     for(let p=e.parentElement,i=0;p&&i<4;p=p.parentElement,i++){
+       const ls=[...p.querySelectorAll('label')].filter(vis);
+       if(ls.length===1 && p.querySelectorAll('input,textarea,select,[role="combobox"]').length===1)texts.push(ls[0].innerText);
+     }
+     return texts.map(tidy).find(Boolean)||'';
+   };
+   const relevant=controls.map((e,i)=>({i,tag:e.tagName,role:e.getAttribute('role')||'',
+     type:e.getAttribute('type')||'',automation:e.getAttribute('data-automation-id')||'',
+     label:label(e).slice(0,100),filled:!!tidy(e.value),buttonsText:e.tagName==='BUTTON'?tidy(e.innerText).slice(0,80):undefined}))
+     .filter(x=>/school|college|university|institution|degree|field|study|education|major|graduation/i.test(x.label+' '+x.automation+' '+(x.buttonsText||''))).slice(0,60);
+   const headings=[...document.querySelectorAll('h2,h3,h4,h5,legend,[role="heading"]')].filter(vis).map(e=>tidy(e.innerText))
+     .filter(x=>/education|school|degree|university/i.test(x)).slice(0,20);
+   return {relevant,headings,visibleControlCount:controls.length};
+ });
+ const results={records:educations.length,fields:mapped,filled:[],unresolved:[],discovery};
  if(!educations.length)results.unresolved.push('No audited education records');
+ if(!mapped.length)results.unresolved.push({reason:'No native-label Education inputs detected; inspect EDUCATION FIELD DISCOVERY'});
+ console.log('EDUCATION FIELD DISCOVERY:',JSON.stringify(discovery));
  // Multiple cards with identical labels require an explicit card mapping
  // before writing. Never fill school A in school B's card.
  for(const [idx,record] of educations.entries()){
