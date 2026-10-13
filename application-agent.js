@@ -430,7 +430,11 @@ async function run(){
     else {
       const entry=await require('./generic-work-all').fillAllWork(page,prepared);
       console.log('WORK EXPERIENCE ENTRY:',JSON.stringify(entry));
-      console.log('Education form entry not yet completed; no navigation or submission.');
+      if(entry.status==='filled'){
+        const edu=await require('./generic-education-all').fillEducation(page,prepared);
+        console.log('EDUCATION ENTRY:',JSON.stringify(edu));
+      }else console.log('EDUCATION DEFERRED: finish or review incomplete work entry first.');
+      console.log('No navigation or submission.');
     }
   }
   const verified=await snapshot(page);
