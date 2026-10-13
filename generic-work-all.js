@@ -136,13 +136,26 @@ async function fillAllWork(page,prepared){
    }
    // Employment location must come from explicitly documented job location;
    // city of residence is NOT assumed to be the workplace.
-   const loc=typeof r.location==='string'?r.location:typeof r.workLocation==='string'?r.workLocation:'';
-   let location='not provided by audited CV';
-   if(loc&&norm(master).includes(norm(loc))&&mapped.Location?.count===1){
-    const el=field('Location'),before=await el.inputValue();
-    if(before&&norm(before)!==norm(loc))throw Error('Conflicting employment location');
-    if(!before)await el.fill(loc);
-    location=norm(await el.inputValue())===norm(loc)?'verified':'not retained';
+   const evidence=require('./generic-work-location').workplace(r,master,work);
+   let location=evidence.reason||'Not verified';
+   if(evidence.value){
+    if(mapped.Location?.count!==1)location='Location field not uniquely mapped';
+    else {
+     const el=field('Location'),before=await el.inputValue();
+     if(before&&norm(before)!==norm(evidence.value))
+       throw Error('Conflicting existing workplace location; preserving it');
+     if(!before){
+      await el.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(350);
+      await el.click({timeout:6500});
+      await el.pressSequentially(evidence.value,{delay:130,timeout:14000});
+      await page.waitForTimeout(400);
+      await el.press('Tab',{timeout:4000});
+      await page.waitForTimeout(300);
+     }
+     location=norm(await el.inputValue())===norm(evidence.value)?
+       'verified: '+evidence.value+' ('+evidence.source+')':'Workday did not retain location';
+    }
    }
    const current=field('I currently work here');
    await current.setChecked(date.current);
