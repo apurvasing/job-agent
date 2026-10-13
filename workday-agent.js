@@ -49,6 +49,27 @@ async function connect(fn,requiresJob){
     const ctx=browser.contexts()[0];
     if(!ctx)stop('No automation Chrome context on port 9222.');
     const page=ctx.pages().filter(p=>!p.isClosed()&&validUrl(p.url(),requiresJob)).at(-1);
+    if(!page && ['--apply','--easy-apply'].includes(process.argv[2])){
+      const workday=ctx.pages().filter(p=>{
+        if(p.isClosed())return false;
+        try{
+          const u=new URL(p.url());
+          return u.protocol==='https:' && u.hostname.endsWith('.myworkdayjobs.com') &&
+            u.pathname.includes('/job/');
+        }catch{return false;}
+      });
+      if(workday.length===1){
+        const candidate=workday[0];
+        const snapshot=await inspect(candidate);
+        console.log('NEW WORKDAY JOB DISCOVERED:',JSON.stringify({
+          url:candidate.url(),headings:snapshot.headings,
+          stage:snapshot.view||'unrecognized',requiredPending:snapshot.requiredPending,
+          configured:false,submitted:false
+        },null,2));
+        stop('New job discovered, but its identity and job-specific CV are not yet verified. No form changes. Share NEW WORKDAY JOB DISCOVERED output.');
+      }
+      stop('Found '+workday.length+' new Workday job tabs; leave only the target Workday job tab open.');
+    }
     if(!page)stop('Open the Google Operations Center JR4941 Workday URL in automation Chrome first.');
     return await fn(page,ctx);
   }finally{await browser.close().catch(()=>{});}
