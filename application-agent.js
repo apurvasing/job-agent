@@ -428,12 +428,16 @@ async function run(){
     if(!prepared.valid)
       console.log('STOPPED: No job-specific audited CV; employment and education remain untouched.');
     else {
-      const entry=await require('./generic-work-all').fillAllWork(page,prepared);
-      console.log('WORK EXPERIENCE ENTRY:',JSON.stringify(entry));
-      if(entry.status==='filled'){
-        const edu=await require('./generic-education-all').fillEducation(page,prepared);
-        console.log('EDUCATION ENTRY:',JSON.stringify(edu));
-      }else console.log('EDUCATION DEFERRED: finish or review incomplete work entry first.');
+      // Fail closed until a card-scoped adapter can verify unique company/title
+      // identities. The old bulk adapter reported the first job six times.
+      const observed=await require('./experience-audit').inspectExperience(page);
+      console.log('WORK EXPERIENCE ENTRY:',JSON.stringify({
+        status:'blocked',reason:'Bulk-entry duplicate identity bug; unsafe writer disabled',
+        expectedRecords:prepared.cv.experience?.length||0,
+        verification:'Review Workday cards visually before any further Add Another',
+        visibleControls:observed.controls,submitted:false
+      }));
+      console.log('EDUCATION DEFERRED: bulk work completion was not valid.');
       console.log('No navigation or submission.');
     }
   }
