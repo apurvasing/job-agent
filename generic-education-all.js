@@ -1,5 +1,17 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
+const pause=page=>page.waitForTimeout(420);
+async function humanType(page,field,value){
+ await field.waitFor({state:'visible',timeout:7000});
+ await field.scrollIntoViewIfNeeded();
+ await pause(page);
+ await field.click({timeout:6000});
+ await pause(page);
+ await field.pressSequentially(String(value),{delay:115,timeout:30000});
+ await page.waitForTimeout(650);
+ const retained=await field.inputValue();
+ if(retained!==String(value))throw Error('Workday did not retain typed field');
+}
 const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 async function inspect(page){
  return page.evaluate(()=>{
@@ -66,7 +78,9 @@ async function fillEducation(page,prepared){
    if(!blank.length){
     if(state.addCount!==1){results.push({index:i+1,status:'blocked',reason:'Education Add not uniquely mapped'});break;}
     const priorCount=state.cards.length;
-    await page.locator('[data-jobagent-generic-edu-add="1"]').click({timeout:5000});
+    await pause(page);
+    await page.locator('[data-jobagent-generic-edu-add="1"]').click({timeout:7000});
+    await page.waitForTimeout(700);
     try{await page.waitForFunction(n=>[...document.querySelectorAll('input')].filter(e=>
       e.getClientRects().length&&[...(e.labels||[])].some(l=>/^School or University\s*\*?$/i.test(l.innerText.trim()))).length>n,
       priorCount,{timeout:9000});}
@@ -93,12 +107,12 @@ async function fillEducation(page,prepared){
    const observedSchool=await school.inputValue();
    if(observedSchool&&norm(observedSchool)!==norm(institution))
      throw Error('Different institution already entered; preserved');
-   if(!observedSchool)await school.fill(institution);
+   if(!observedSchool)await humanType(page,school,institution);
    if(study&&major){
      const observedMajor=await major.inputValue();
      if(observedMajor&&norm(observedMajor)!==norm(study))
        throw Error('Different field of study already entered; preserved');
-     if(!observedMajor)await major.fill(study);
+     if(!observedMajor)await humanType(page,major,study);
    }
    const yrInputs=root.locator('input[aria-label="Year"]:visible');
    const yearStates=[];
@@ -106,7 +120,7 @@ async function fillEducation(page,prepared){
     for(let j=0;j<Math.min(years.length,2);j++){
      const el=yrInputs.nth(j),before=await el.inputValue();
      if(before&&before!==years[j])throw Error('Existing education year conflicts with audited CV');
-     if(!before)await el.fill(years[j]);
+     if(!before)await humanType(page,el,years[j]);
      yearStates.push(await el.inputValue()===years[j]);
     }
    }
