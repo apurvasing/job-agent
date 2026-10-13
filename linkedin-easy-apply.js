@@ -87,6 +87,10 @@ async function run(page,base,identity,state,save){
   }
   const after=await fields(r);
   for(const f of after){
+   if(['radio','checkbox','select-one'].includes(f.type)&&f.required){
+    unresolved.push('Selection requires review: '+(f.label||f.type));
+    continue;
+   }
    if(f.required&&!f.value&&!['file','checkbox','radio'].includes(f.type)&&!unresolved.includes(f.label))
     unresolved.push(f.label);
   }
