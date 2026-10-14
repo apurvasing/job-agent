@@ -42,7 +42,7 @@ async function inspect(page){
      specialization:value(/^(Field of Study|Major)$/i),years:inputs.filter(x=>/^Year$/i.test(label(x))).map(x=>x.value)};
   });
   const buttons=[...document.querySelectorAll('button')].filter(vis);
-  const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,[role="heading"]')].filter(vis).filter(e=>
+  const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,legend,[role="heading"]')].filter(vis).filter(e=>
     /^(Work Experience|Education|Resume\/CV)$/i.test(text(e)));
   const add=buttons.filter(b=>/^(Add|Add Another)$/i.test(text(b))).filter(b=>{
    const previous=headings.filter(h=>!!(h.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING)).at(-1);
@@ -76,10 +76,21 @@ async function fillEducation(page,prepared){
    const blank=state.cards.filter(c=>!c.institution&&!c.specialization);
    if(blank.length>1){results.push({index:i+1,status:'blocked',reason:'Multiple blank Education cards'});break;}
    if(!blank.length){
-    if(state.addCount!==1){results.push({index:i+1,status:'blocked',reason:'Education Add not uniquely mapped'});break;}
     const priorCount=state.cards.length;
-    await pause(page);
-    await page.locator('[data-jobagent-generic-edu-add="1"]').click({timeout:7000});
+    if(state.addCount===1){
+     try{await pause(page);await page.locator('[data-jobagent-generic-edu-add="1"]').click({timeout:7000});}
+     catch(e){state.addCount=0;}
+    }
+    if(state.addCount!==1){
+     if(!process.stdin.isTTY){results.push({index:i+1,status:'blocked',reason:'Education Add needs manual handoff'});break;}
+     const readline=require('node:readline/promises');
+     const rl=readline.createInterface({input:process.stdin,output:process.stdout});
+     try{
+      console.log('WORKDAY HUMAN HANDOFF: Click Add under Education, not another section.');
+      const response=await rl.question('When the blank School or University editor appears, press ENTER to continue (or type stop): ');
+      if(/^(stop|quit|exit)$/i.test(response.trim())){results.push({index:i+1,status:'partial',reason:'Education handoff stopped'});break;}
+     }finally{rl.close();}
+    }
     await page.waitForTimeout(700);
     try{await page.waitForFunction(n=>[...document.querySelectorAll('input')].filter(e=>
       e.getClientRects().length&&[...(e.labels||[])].some(l=>/^School or University\s*\*?$/i.test(l.innerText.trim()))).length>n,
