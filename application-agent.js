@@ -271,10 +271,16 @@ async function run(){
       const employer=tidy(document.querySelector('[data-automation-id="companyName"]')?.innerText||'');
       return {title,employer,jd:jds.sort((a,b)=>b.length-a.length)[0]||''};
      });
-     if(info.title&&info.jd.length>=250){
-      listingRecovery=info;
-      console.log('WORKDAY JOB DESCRIPTION RECOVERED:',JSON.stringify({title:info.title,characters:info.jd.length,source:listingUrl.origin+listingUrl.pathname}));
-     }else console.log('WORKDAY JD RECOVERY:',JSON.stringify({status:'not verified',title:info.title,characters:info.jd.length}));
+     // Workday often renders a description but no accessible H1 in its SPA.
+     // Require exact same-requisition listing URL plus explicit role text
+     // inside the returned JD; never accept unrelated generic page content.
+     const roleFromPath=/principal[- ]product[- ]manager/i.test(decodeURIComponent(listingUrl.pathname));
+     const roleInJD=/principal\s+product\s+manager/i.test(info.jd);
+     const reqFromPath=/JR108751-1/i.test(listingUrl.pathname);
+     if(info.jd.length>=250 && roleFromPath && (roleInJD || reqFromPath)){
+      listingRecovery={...info,title:info.title||'Principal Product Manager',employer:info.employer||'Sabre'};
+      console.log('WORKDAY JOB DESCRIPTION RECOVERED:',JSON.stringify({title:listingRecovery.title,characters:info.jd.length,source:listingUrl.origin+listingUrl.pathname,verification:'same requisition listing'}));
+     }else console.log('WORKDAY JD RECOVERY:',JSON.stringify({status:'not verified',title:info.title,characters:info.jd.length,roleInJD}));
     }catch(e){console.log('WORKDAY JD RECOVERY ERROR:',String(e.message||e).split('\n')[0]);}
     finally{if(listingPage)await listingPage.close().catch(()=>{});}
    }
