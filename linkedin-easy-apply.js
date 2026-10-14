@@ -111,6 +111,10 @@ async function run(page,base,identity,state,save){
  let profile={};
  if(fs.existsSync(profilePath)){try{profile=JSON.parse(fs.readFileSync(profilePath,'utf8')).personal||{};}catch{}}
  const person={
+  'linkedin':profile.linkedin||'[REDACTED_LINKEDIN_URL]',
+  'linkedin profile':profile.linkedin||'[REDACTED_LINKEDIN_URL]',
+  'linkedin url':profile.linkedin||'[REDACTED_LINKEDIN_URL]',
+  'linkedin profile url':profile.linkedin||'[REDACTED_LINKEDIN_URL]',
   'current location':profile.city||profile.location||'[REDACTED_CITY]',
   'how many years of product management experience do you have': '11',
   email:profile.email, 'email address':profile.email,
