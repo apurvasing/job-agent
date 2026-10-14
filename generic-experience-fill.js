@@ -37,7 +37,18 @@ async function fillFirstRecord(page,prepared){
  if(discovery.open>1)return {status:'blocked',reason:'Multiple existing Work Experience editors; cannot identify record'};
  if(discovery.open===0){
    if(discovery.matches!==1)return {status:'blocked',reason:'Work Experience Add not uniquely identified',discovery};
-   await page.locator('[data-jobagent-generic-work-add="yes"]').click({timeout:6000});
+   try{
+     await page.locator('[data-jobagent-generic-work-add="yes"]').click({timeout:6000});
+   }catch(e){
+     if(!process.stdin.isTTY)return {status:'partial',reason:'Work Experience Add could not be clicked; manual handoff requires interactive Terminal'};
+     const readline=require('node:readline/promises');
+     const rl=readline.createInterface({input:process.stdin,output:process.stdout});
+     try{
+       console.log('WORKDAY HUMAN HANDOFF: Click Add under Work Experience in Chrome. Do not click Submit.');
+       const answer=await rl.question('When the blank Job Title editor is visible, press ENTER to resume (or type stop): ');
+       if(/^(stop|quit|exit)$/i.test(answer.trim()))return {status:'partial',reason:'Manual Add handoff declined'};
+     }finally{rl.close();}
+   }
    await page.waitForTimeout(300);
  }
  // Workday mounts editor controls asynchronously after Add. Wait for the
