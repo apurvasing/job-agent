@@ -227,6 +227,22 @@ async function fillEducation(page,prepared){
      if(degreeSelection.startsWith('no unique'))await button.press('Escape').catch(()=>{});
     }
    }
+   if((!degreeSelection||/not uniquely|no unique|select one/i.test(degreeSelection))&&process.stdin.isTTY){
+    const readline=require('node:readline/promises');
+    const rl=readline.createInterface({input:process.stdin,output:process.stdout});
+    try{
+     console.log('WORKDAY EDUCATION HANDOFF: Select the exact degree for '+institution+' in Chrome.');
+     const response=await rl.question('When degree is selected, press ENTER to resume (or type stop): ');
+     if(!/^(stop|quit|exit)$/i.test(response.trim())){
+      const updated=await page.evaluate(index=>{
+       const buttons=[...document.querySelectorAll('button')].filter(e=>e.getClientRects().length)
+        .filter(e=>e.getAttribute('data-jobagent-edu-degree-index')===String(index));
+       return buttons.length===1?(buttons[0].innerText||'').trim():null;
+      },target.i);
+      if(updated&&!/select one/i.test(updated))degreeSelection='human selected: '+updated;
+     }
+    }finally{rl.close();}
+   }
    results.push({index:i+1,status:'partial',institution,
      degreeSelection,
      majorField:major?'found':'not present in this Workday form',
