@@ -113,7 +113,23 @@ async function fillEducation(page,prepared){
    // Typed Workday catalog school names may still require user selection;
    // report as unverified instead of claiming a persisted institution.
    const school=await field(/^(School or University|Institution|School)$/);
-   const major=await field(/^(Field of Study|Major)$/);
+   let major=await field(/^(Field of Study|Major)$/);
+   if(!major){
+    const majors=page.locator('input:visible').filter({visible:true});
+    const indices=await page.evaluate(()=>{
+     const vis=e=>!!e.getClientRects().length;
+     const label=e=>[...(e.labels||[])].map(l=>l.innerText||'').join(' ').replace(/\\*$/,'').trim();
+     const all=[...document.querySelectorAll('input')].filter(vis);
+     const schools=all.filter(e=>/^(School or University|Institution|School)$/i.test(label(e)));
+     const fields=all.filter(e=>/^(Field of Study|Major)$/i.test(label(e)));
+     document.querySelectorAll('[data-jobagent-edu-major]').forEach(e=>e.removeAttribute('data-jobagent-edu-major'));
+     if(schools.length===fields.length && fields.length>0){
+       fields.forEach((e,i)=>e.setAttribute('data-jobagent-edu-major',String(i)));
+     }
+     return {schools:schools.length,fields:fields.length};
+    });
+    if(indices.schools===indices.fields&&indices.fields>target.i)major=page.locator('[data-jobagent-edu-major="'+target.i+'"]');
+   }
    if(!school)throw Error('School or University input not uniquely identifiable');
    const observedSchool=await school.inputValue();
    if(observedSchool&&norm(observedSchool)!==norm(institution))
@@ -151,13 +167,22 @@ async function fillEducation(page,prepared){
       return lbl||/degree/i.test(aria);
     }))choices.push(b);
    }
-   // Some Workday select buttons have no linked <label>; use the sole
-   // Select One button only within this verified Education card.
-   if(choices.length===0 && (await inspect(page)).cards.length===1){
-     for(let j=0;j<await degreeButtons.count();j++){
-       const b=degreeButtons.nth(j);
-       if(/^Select One$/i.test((await b.innerText()).trim()))choices.push(b);
-     }
+   // Workday renders Degree as a sibling of School, and may have
+   // multiple Education cards. Pair the visible dropdowns with schools
+   // in DOM order only when their counts agree.
+   if(choices.length===0){
+     const lookup=await page.evaluate(()=>{
+      const vis=e=>!!e.getClientRects().length;
+      const label=e=>[...(e.labels||[])].map(l=>l.innerText||'').join(' ').replace(/\\*$/,'').trim();
+      const schools=[...document.querySelectorAll('input')].filter(vis).filter(e=>/^(School or University|Institution|School)$/i.test(label(e)));
+      const dropdowns=[...document.querySelectorAll('button')].filter(vis).filter(e=>/^Select One$/i.test((e.innerText||'').trim()) ||
+        /Degree/i.test((e.getAttribute('aria-label')||'')));
+      document.querySelectorAll('[data-jobagent-edu-degree-index]').forEach(e=>e.removeAttribute('data-jobagent-edu-degree-index'));
+      if(dropdowns.length===schools.length)dropdowns.forEach((e,i)=>e.setAttribute('data-jobagent-edu-degree-index',String(i)));
+      return {schools:schools.length,dropdowns:dropdowns.length};
+     });
+     if(lookup.schools===lookup.dropdowns&&lookup.dropdowns>target.i)
+       choices.push(page.locator('[data-jobagent-edu-degree-index="'+target.i+'"]'));
    }
    if(choices.length===1){
     const button=choices[0];
@@ -174,8 +199,8 @@ async function fillEducation(page,prepared){
       return els.map((e,i)=>({i,text:(e.innerText||'').trim()})).filter(x=>x.text);
      });
      const aliases=/\b(B\.?Tech|Bachelor)/i.test(r.degree)?
-      ['Bachelor of Technology','B.Tech','Bachelors','Bachelor']: /\b(MBA|Masters?|Master)/i.test(r.degree)?
-      ['Master of Business Administration','MBA','Masters','Master']: [r.degree];
+      ['Bachelor of Technology','B.Tech','Bachelors','Bachelor','Bachelor\'s Degree','Bachelors Degree']: /\b(MBA|Masters?|Master)/i.test(r.degree)?
+      ['Master of Business Administration','MBA','Masters','Master','Master\'s Degree','Masters Degree']: [r.degree];
      const matches=options.filter(x=>aliases.some(a=>norm(a)===norm(x.text)));
      if(matches.length===1){
       const targetText=matches[0].text;
