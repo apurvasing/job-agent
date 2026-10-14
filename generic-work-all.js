@@ -59,7 +59,18 @@ async function openNext(page){
  });
  if(tagged!==1)return {ok:false,reason:'Work Experience Add Another not unique',count:tagged};
  await page.waitForTimeout(450);
- await page.locator('[data-jobagent-work-another="1"]').click({timeout:7000});
+ try{
+  await page.locator('[data-jobagent-work-another="1"]').click({timeout:7000});
+ }catch(e){
+  if(!process.stdin.isTTY)return {ok:false,reason:'Add Another click timed out; interactive handoff unavailable'};
+  const readline=require('node:readline/promises');
+  const rl=readline.createInterface({input:process.stdin,output:process.stdout});
+  try{
+   console.log('WORKDAY HUMAN HANDOFF: Click Add Another in Work Experience in Chrome.');
+   const answer=await rl.question('When the blank employment editor appears, press ENTER to resume (or type stop): ');
+   if(/^(stop|quit|exit)$/i.test(answer.trim()))return {ok:false,reason:'Manual Add Another declined'};
+  }finally{rl.close();}
+ }
  await page.waitForTimeout(650);
  return {ok:true};
 }
