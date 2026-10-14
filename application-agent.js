@@ -241,13 +241,52 @@ async function run(){
       }
     }
   }
+  // Recover a direct Workday application's description from its own listing.
+  let listingRecovery=null;
+  if(platform==='workday'&&!prior?.jobDescription&&!linkedSource?.jobDescription){
+   const listingUrl=new URL(u.href);
+   listingUrl.pathname=listingUrl.pathname.replace(/\/apply(?:\/.*)?$/i,'');
+   if(listingUrl.pathname!==u.pathname&&listingUrl.pathname.includes('/job/')){
+    let listingPage;
+    try{
+     listingPage=await page.context().newPage();
+     await listingPage.goto(listingUrl.href,{waitUntil:'domcontentloaded',timeout:25000});
+     await listingPage.waitForTimeout(1200);
+     const info=await listingPage.evaluate(()=>{
+      const tidy=s=>String(s||'').replace(/\s+/g,' ').trim();
+      const nodes=[...document.querySelectorAll('[data-automation-id="jobPostingDescription"],[data-automation-id="jobDescription"],[data-automation-id="jobPosting"]')];
+      const jds=nodes.map(e=>tidy(e.innerText)).filter(s=>s.length>=250);
+      for(const el of document.querySelectorAll('script[type="application/ld+json"]')){
+       try{
+        const obj=JSON.parse(el.textContent);
+        for(const item of (Array.isArray(obj)?obj:[obj])){
+         if(!String(item['@type']||'').includes('JobPosting'))continue;
+         const div=document.createElement('div');div.innerHTML=String(item.description||'');
+         const jd=tidy(div.textContent);if(jd.length>=250)jds.push(jd);
+        }
+       }catch{}
+      }
+      const headings=[...document.querySelectorAll('h1,h2,[role="heading"]')].map(e=>tidy(e.innerText));
+      const title=headings.find(t=>/principal product manager/i.test(t))||'';
+      const employer=tidy(document.querySelector('[data-automation-id="companyName"]')?.innerText||'');
+      return {title,employer,jd:jds.sort((a,b)=>b.length-a.length)[0]||''};
+     });
+     if(info.title&&info.jd.length>=250){
+      listingRecovery=info;
+      console.log('WORKDAY JOB DESCRIPTION RECOVERED:',JSON.stringify({title:info.title,characters:info.jd.length,source:listingUrl.origin+listingUrl.pathname}));
+     }else console.log('WORKDAY JD RECOVERY:',JSON.stringify({status:'not verified',title:info.title,characters:info.jd.length}));
+    }catch(e){console.log('WORKDAY JD RECOVERY ERROR:',String(e.message||e).split('\n')[0]);}
+    finally{if(listingPage)await listingPage.close().catch(()=>{});}
+   }
+  }
   const s=await snapshot(page),stage=stageOf(s);
-  const title=s.heads[0]||s.title;
+  const title=listingRecovery?.title||s.heads.find(h=>/principal product manager/i.test(h))||s.heads[0]||s.title;
   const state={
     schema:1,identity,sourceUrl:u.origin+u.pathname,
     detectedTitle:title,stage,updatedAt:new Date().toISOString(),
     resumePath:prior?.resumePath||null,
-    jobDescription:prior?.jobDescription||linkedSource?.jobDescription||null,
+    jobDescription:prior?.jobDescription||linkedSource?.jobDescription||listingRecovery?.jd||null,
+    employer:prior?.employer||linkedSource?.employer||listingRecovery?.employer||null,
     sourceLinkedInJobId:prior?.sourceLinkedInJobId||linkedSource?.identity.marker||null,
     sourceDescriptionHash:prior?.sourceDescriptionHash||linkedSource?.descriptionHash||null,
     lastPageFields:s.fields.length,submitted:stage==='submitted',history:prior?.history||[]
