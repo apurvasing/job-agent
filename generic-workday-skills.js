@@ -7,11 +7,12 @@ async function fillSkills(page,prepared){
  const master=fs.readFileSync(path.join(prepared.work,'master_cv.txt'),'utf8');
  // Skills are often grouped as "SQL | Analytics | A/B Testing".
  // Split only explicit separators; verify every term against master CV.
- const tokens=prepared.cv.coreSkills.flatMap(s=>typeof s==='string'?s.split(/\\s*[|;,]\\s*/):[])
+ const tokens=prepared.cv.coreSkills.flatMap(s=>typeof s==='string'?s.split(/\s*[|;,]\s*/):[])
    .map(s=>s.trim()).filter(s=>s.length>=3);
  const verified=[...new Map(tokens.filter(s=>norm(master).includes(norm(s)))
    .map(s=>[norm(s),s])).values()].slice(0,30);
  const remaining=[],added=[];
+ let manualHandoffs=0;
  if(!verified.length)return {status:'blocked',reason:'No verbatim master-CV skills safely match'};
  for(const skill of verified){
   const state=await page.evaluate(()=>{
@@ -46,13 +47,25 @@ async function fillSkills(page,prepared){
     await page.waitForTimeout(450);
     added.push(skill);
    }else{
-    remaining.push({skill,reason:matches?'Ambiguous catalog matches':'No exact catalog match'});
+    const suggestions=await page.evaluate(()=>[...document.querySelectorAll('[role="option"],[data-automation-id*="promptOption"],li[role="button"]')]
+      .filter(e=>e.getClientRects().length).map(e=>(e.innerText||'').trim()).filter(Boolean).slice(0,8));
+    remaining.push({skill,reason:matches?'Ambiguous catalog matches':'No exact catalog match',suggestions});
     await input.press('Escape').catch(()=>{});
     await input.fill('').catch(()=>{});
     continue;
    }
   }catch(e){remaining.push({skill,reason:String(e.message||e).split('\n')[0]});break;}
  }
- return {status:remaining.length?'partial':'filled',added,remaining,submitted:false};
+ if(!added.length && process.stdin.isTTY && manualHandoffs<1){
+  const readline=require('node:readline/promises');
+  const rl=readline.createInterface({input:process.stdin,output:process.stdout});
+  try{
+   console.log('WORKDAY SKILLS HANDOFF: No exact skill catalog matches were confirmed. Add supported skills manually in Chrome.');
+   console.log('Suggested verified skills:',verified.slice(0,12).join(' | '));
+   const response=await rl.question('After adding skills in Chrome, press ENTER to resume (or type stop): ');
+   if(!/^(stop|quit|exit)$/i.test(response.trim()))manualHandoffs++;
+  }finally{rl.close();}
+ }
+ return {status:remaining.length?'partial':'filled',added,remaining,manualHandoff:manualHandoffs>0,submitted:false};
 }
 module.exports={fillSkills};
