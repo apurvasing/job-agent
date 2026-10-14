@@ -43,7 +43,8 @@ async function fillSkills(page,prepared){
    }else{
     remaining.push({skill,reason:matches?'Ambiguous catalog matches':'No exact catalog match'});
     await input.press('Escape').catch(()=>{});
-    break;
+    await input.fill('').catch(()=>{});
+    continue;
    }
   }catch(e){remaining.push({skill,reason:String(e.message||e).split('\n')[0]});break;}
  }
