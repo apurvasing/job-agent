@@ -158,8 +158,8 @@ async function fillAllWork(page,prepared){
       if(!root)return 0;
       const vis=e=>!!e.getClientRects().length;
       const els=[...root.querySelectorAll('input,textarea')].filter(vis).filter(e=>
-        [...(e.labels||[])].some(l=>/^Location\\s*\\*?$/i.test(l.innerText.trim())) ||
-        /^Location\\s*\\*?$/i.test(e.getAttribute('aria-label')||''));
+        [...(e.labels||[])].some(l=>/^Location\s*\*?$/i.test(l.innerText.trim())) ||
+        /^Location\s*\*?$/i.test(e.getAttribute('aria-label')||''));
       document.querySelectorAll('[data-jobagent-location-target]').forEach(e=>e.removeAttribute('data-jobagent-location-target'));
       if(els.length===1)els[0].setAttribute('data-jobagent-location-target','1');
       return els.length;
@@ -179,8 +179,8 @@ async function fillAllWork(page,prepared){
        const retained=await page.evaluate(()=>{
         const root=document.querySelector('[data-jobagent-work-entry-target="1"]');
         const els=[...(root?.querySelectorAll('input,textarea')||[])].filter(e=>
-          e.getClientRects().length&&([...(e.labels||[])].some(l=>/^Location\\s*\\*?$/i.test(l.innerText.trim()))||
-          /^Location\\s*\\*?$/i.test(e.getAttribute('aria-label')||'')));
+          e.getClientRects().length&&([...(e.labels||[])].some(l=>/^Location\s*\*?$/i.test(l.innerText.trim()))||
+          /^Location\s*\*?$/i.test(e.getAttribute('aria-label')||'')));
         return els.length===1?els[0].value:null;
        });
        location=norm(retained)===norm(evidence.value)?
