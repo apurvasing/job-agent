@@ -37,6 +37,18 @@ async function fields(root){
     value:String(e.value||'').slice(0,90),required:e.required||e.getAttribute('aria-required')==='true'}));
  });
 }
+async function stepSignature(page){
+ const m=await modal(page);
+ if(!m.root)return null;
+ return m.root.evaluate(el=>{
+  const t=x=>String(x||'').replace(/\s+/g,' ').trim();
+  const progress=t((el.innerText||'').match(/\b\d+\s*\/\s*\d+\s*pages?\b/i)?.[0]||'');
+  const heading=[...el.querySelectorAll('h2,h3,h4,[role="heading"]')].map(e=>t(e.innerText)).filter(Boolean).slice(0,5);
+  const fields=[...el.querySelectorAll('input,select,textarea')].filter(e=>e.getClientRects().length)
+    .map(e=>(e.getAttribute('name')||e.getAttribute('id')||e.getAttribute('aria-label')||'')+':'+e.type);
+  return JSON.stringify({progress,heading,fields});
+ });
+}
 async function run(page,base,identity,state,save){
  if(!state.jobDescription||state.descriptionHash!==require('node:crypto').createHash('sha256').update(state.jobDescription).digest('hex'))
   return {status:'blocked',reason:'Job description identity/hash not verified'};
@@ -237,10 +249,23 @@ async function run(page,base,identity,state,save){
   if(safe.length!==1){result.reason='No unique intermediate Next/Continue';break;}
   const next=r.getByRole('button',{name:/^(Next|Continue)$/i});
   if(await next.count()!==1||!await next.isEnabled()){result.reason='Next not uniquely enabled';break;}
+  const beforeStep=await stepSignature(page);
   await pause(page);
   try{
    await next.click({timeout:7000});
    await page.waitForTimeout(850);
+   const afterStep=await stepSignature(page);
+   if(afterStep===beforeStep){
+    console.log('LINKEDIN NEXT DID NOT ADVANCE: step unchanged');
+    if(handoffs<3 && await humanHandoff(['LinkedIn stayed on the same step. Fix any validation issues or click Next in Chrome, then press ENTER'])){
+     handoffs++;
+     const afterHuman=await stepSignature(page);
+     if(afterHuman===beforeStep){result.reason='Step unchanged after manual handoff';break;}
+     continue;
+    }
+    result.reason='Step unchanged after Next';
+    break;
+   }
   }catch(e){
    console.log('NEXT CLICK BLOCKED:',String(e.message||e).split('\\n')[0]);
    if(handoffs<3 && await humanHandoff(['Click Next manually in Chrome, then return to Terminal'])){
