@@ -486,6 +486,10 @@ async function run(){
       }catch(e){
         console.log('EDUCATION ENTRY:',JSON.stringify({status:'blocked',reason:String(e.message||e).slice(0,200)}));
       }
+      try{
+        const skills=await require('./generic-workday-skills').fillSkills(page,prepared);
+        console.log('WORKDAY SKILLS REVIEW:',JSON.stringify(skills));
+      }catch(e){console.log('WORKDAY SKILLS REVIEW:',JSON.stringify({status:'blocked',reason:String(e.message||e).slice(0,200)}));}
       console.log('No navigation or submission.');
     }
   }
