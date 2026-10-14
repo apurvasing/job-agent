@@ -118,7 +118,7 @@ async function fillEducation(page,prepared){
     const majors=page.locator('input:visible').filter({visible:true});
     const indices=await page.evaluate(()=>{
      const vis=e=>!!e.getClientRects().length;
-     const label=e=>[...(e.labels||[])].map(l=>l.innerText||'').join(' ').replace(/\\*$/,'').trim();
+     const label=e=>[...(e.labels||[])].map(l=>l.innerText||'').join(' ').replace(/\*$/,'').trim();
      const all=[...document.querySelectorAll('input')].filter(vis);
      const schools=all.filter(e=>/^(School or University|Institution|School)$/i.test(label(e)));
      const fields=all.filter(e=>/^(Field of Study|Major)$/i.test(label(e)));
@@ -170,10 +170,15 @@ async function fillEducation(page,prepared){
    // Workday renders Degree as a sibling of School, and may have
    // multiple Education cards. Pair the visible dropdowns with schools
    // in DOM order only when their counts agree.
+   // An earlier lookup may return both degree buttons. Select the matching
+   // school index instead of requiring one degree button across the page.
+   if(choices.length>1){
+     choices.splice(0,choices.length);
+   }
    if(choices.length===0){
      const lookup=await page.evaluate(()=>{
       const vis=e=>!!e.getClientRects().length;
-      const label=e=>[...(e.labels||[])].map(l=>l.innerText||'').join(' ').replace(/\\*$/,'').trim();
+      const label=e=>[...(e.labels||[])].map(l=>l.innerText||'').join(' ').replace(/\*$/,'').trim();
       const schools=[...document.querySelectorAll('input')].filter(vis).filter(e=>/^(School or University|Institution|School)$/i.test(label(e)));
       const dropdowns=[...document.querySelectorAll('button')].filter(vis).filter(e=>/^Select One$/i.test((e.innerText||'').trim()) ||
         /Degree/i.test((e.getAttribute('aria-label')||'')));
