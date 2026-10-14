@@ -5,7 +5,12 @@ const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 async function fillSkills(page,prepared){
  if(!prepared?.work||!Array.isArray(prepared.cv?.coreSkills))return {status:'blocked',reason:'Audited skills unavailable'};
  const master=fs.readFileSync(path.join(prepared.work,'master_cv.txt'),'utf8');
- const verified=prepared.cv.coreSkills.filter(s=>typeof s==='string'&&s.trim()&&norm(master).includes(norm(s))).slice(0,15);
+ // Skills are often grouped as "SQL | Analytics | A/B Testing".
+ // Split only explicit separators; verify every term against master CV.
+ const tokens=prepared.cv.coreSkills.flatMap(s=>typeof s==='string'?s.split(/\\s*[|;,]\\s*/):[])
+   .map(s=>s.trim()).filter(s=>s.length>=3);
+ const verified=[...new Map(tokens.filter(s=>norm(master).includes(norm(s)))
+   .map(s=>[norm(s),s])).values()].slice(0,30);
  const remaining=[],added=[];
  if(!verified.length)return {status:'blocked',reason:'No verbatim master-CV skills safely match'};
  for(const skill of verified){
