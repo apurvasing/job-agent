@@ -12,7 +12,7 @@ async function fillSkills(page,prepared){
   const state=await page.evaluate(()=>{
    const vis=e=>!!e.getClientRects().length;
    const controls=[...document.querySelectorAll('input')].filter(vis).filter(e=>
-     /type to add skills/i.test([e.getAttribute('placeholder'),e.getAttribute('aria-label'),...(e.labels||[]).map(l=>l.innerText)].join(' ')));
+     /type to add skills/i.test([e.getAttribute('placeholder'),e.getAttribute('aria-label'),...[...(e.labels||[])].map(l=>l.innerText)].join(' ')));
    document.querySelectorAll('[data-jobagent-skill-input]').forEach(e=>e.removeAttribute('data-jobagent-skill-input'));
    if(controls.length===1)controls[0].setAttribute('data-jobagent-skill-input','1');
    return {count:controls.length};
