@@ -22,6 +22,21 @@ function repairAudit(work){
   const claim=String(item.claim||'').trim().replace(/^[“”"']|[“”"']$/g,'');
   const replacement=String(item.suggestedReplacement||'').trim();
   if(!claim||!replacement||claim===replacement)return {done:false,reason:'Replacement missing or unchanged'};
+  // Auditor sometimes describes a headline error rather than quoting its
+  // exact sentence (e.g. 'Headline title: "Head of Product"').
+  // Correct ONLY that heading, never the target job or employment history.
+  const headlineTitle=/^Headline title:\\s*["“]?Head of Product["”]?$/i.test(claim);
+  if(headlineTitle){
+   if(replacement!=='Senior Product Manager' ||
+      !fs.readFileSync(path.join(work,'master_cv.txt'),'utf8').includes(replacement))
+     return {done:false,reason:'Headline correction not supported by master'};
+   if(typeof candidate.headline!=='string'||
+      !/^Head of Product(?=\\s*(?:[|—–:-]|$))/i.test(candidate.headline))
+     return {done:false,reason:'Unsupported title not uniquely at headline start'};
+   candidate.headline=candidate.headline.replace(/^Head of Product/i,replacement);
+   changes++;
+   continue;
+  }
   // Replace only in actual text values; never modify keys, dates or JSON structure.
   const matches=[];
   const walk=(value,route=[])=>{
