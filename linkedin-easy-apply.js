@@ -15,14 +15,32 @@ async function humanHandoff(unresolved){
  }finally{rl.close();}
 }
 async function modal(page){
+ // LinkedIn messaging popovers are also [role="dialog"]. They must never
+ // masquerade as an Easy Apply form, even when they are the only dialog.
  const dialogs=page.locator('dialog[open]:visible,[role="dialog"]:visible,.jobs-easy-apply-modal:visible');
- const n=await dialogs.count();
- if(n===1)return {root:dialogs.first()};
- if(n>1){
-  const matching=dialogs.filter({has:page.locator('h2,h3').filter({hasText:/^Apply to /i})});
-  if(await matching.count()===1)return {root:matching.first()};
+ const matches=[];
+ for(let i=0;i<await dialogs.count();i++){
+  const candidate=dialogs.nth(i);
+  const isApplication=await candidate.evaluate(el=>{
+   const tidy=s=>String(s||'').replace(/\s+/g,' ').trim();
+   const headings=[...el.querySelectorAll('h1,h2,h3,[role="heading"]')].map(e=>tidy(e.innerText));
+   const hasApplyHeading=headings.some(h=>/^Apply to\s+\S/i.test(h));
+   const knownApplyClass=el.matches('.jobs-easy-apply-modal') ||
+     !!el.querySelector('.jobs-easy-apply-content,.jobs-easy-apply-modal');
+   const hasForm=!!el.querySelector('input,select,textarea,[data-test-form-element],form');
+   const hasFlowButtons=[...el.querySelectorAll('button')].some(b=>
+     /^(Next|Continue|Review|Submit application)$/i.test(tidy(b.innerText)));
+   return (hasApplyHeading || knownApplyClass) && (hasForm || hasFlowButtons);
+  }).catch(()=>false);
+  if(isApplication)matches.push(candidate);
  }
- return {reason:'Application modal not uniquely detected',count:n};
+ if(matches.length===1)return {root:matches[0]};
+ // Nested selectors can point to the same application; use the innermost.
+ if(matches.length>1){
+  const nodes=await Promise.all(matches.map(m=>m.evaluate(e=>e.outerHTML.slice(0,200)).catch(()=>'')));
+  return {reason:'Multiple application-modal candidates',count:matches.length,diagnostic:nodes};
+ }
+ return {reason:'No verified Easy Apply modal (messaging dialogs ignored)',count:await dialogs.count()};
 }
 async function fields(root){
  return root.evaluate(el=>{
