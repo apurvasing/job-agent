@@ -253,8 +253,9 @@ async function run(page,base,identity,state,save){
   const labels=await r.locator('button:visible').allTextContents();
   if(resumeStep && !['listed','already-listed'].includes(upload))unresolved.push('Tailored resume upload not positively verified');
   result.steps.push({step:step+1,filled,unresolved,upload,buttons:labels.map(x=>x.trim()).filter(Boolean).slice(-12)});
-  // Stop before final Review and Submit, Submit application, or unknown steps.
-  const safe=labels.filter(x=>/^(Next|Continue)$/i.test(x.trim()));
+  // Review opens LinkedIn's final confirmation page, but never submits.
+  // Distinguish it from Review and Submit / Submit application.
+  const safe=labels.filter(x=>/^(Next|Continue|Review)$/i.test(x.trim()));
   if(unresolved.length){
    if(handoffs<3 && await humanHandoff(unresolved)){
     handoffs++;
@@ -268,17 +269,23 @@ async function run(page,base,identity,state,save){
    result.reason='Unresolved required fields';
    break;
   }
-  if(safe.length!==1){result.reason='No unique intermediate Next/Continue';break;}
-  const next=r.getByRole('button',{name:/^(Next|Continue)$/i});
-  if(await next.count()!==1||!await next.isEnabled()){result.reason='Next not uniquely enabled';break;}
+  if(safe.length!==1){result.reason='No unique intermediate Next/Continue/Review';break;}
+  const action=safe[0].trim();
+  const next=r.getByRole('button',{name:/^(Next|Continue|Review)$/i});
+  if(await next.count()!==1||!await next.isEnabled()){result.reason='Navigation button not uniquely enabled';break;}
   const beforeStep=await stepSignature(page);
   await pause(page);
   try{
    await next.click({timeout:7000});
    await page.waitForTimeout(850);
    const afterStep=await stepSignature(page);
+   if(action==='Review' && afterStep!==beforeStep){
+    result.status='review-needed';
+    result.reason='Final LinkedIn review page reached; inspect and submit manually';
+    break;
+   }
    if(afterStep===beforeStep){
-    console.log('LINKEDIN NEXT DID NOT ADVANCE: step unchanged');
+    console.log('LINKEDIN NAVIGATION DID NOT ADVANCE: step unchanged');
     if(handoffs<3 && await humanHandoff(['LinkedIn stayed on the same step. Fix any validation issues or click Next in Chrome, then press ENTER'])){
      handoffs++;
      const afterHuman=await stepSignature(page);
@@ -289,7 +296,7 @@ async function run(page,base,identity,state,save){
     break;
    }
   }catch(e){
-   console.log('NEXT CLICK BLOCKED:',String(e.message||e).split('\\n')[0]);
+   console.log('NAVIGATION CLICK BLOCKED:',String(e.message||e).split('\\n')[0]);
    if(handoffs<3 && await humanHandoff(['Click Next manually in Chrome, then return to Terminal'])){
     handoffs++;
     // Human may already have navigated to the next modal step.
