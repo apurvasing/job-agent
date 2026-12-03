@@ -151,16 +151,16 @@ async function run(page,base,identity,state,save){
   }
   if(/\b(current|present|existing)\b/.test(l)&&/\b(ctc|compensation|salary|package|pay)\b/.test(l)){
    if(/\bfixed\b/.test(l)){
-    if(/\b(inr|rupees|₹)\b/.test(label)&&!/lpa|lakh/i.test(l))return '[REDACTED_COMPENSATION]';
-    return '55';
+    if(/\b(inr|rupees)\b|₹/.test(label)&&!/lpa|lakh/i.test(l))return '[REDACTED_COMPENSATION]';
+    return /lpa|lakh/i.test(l)?'55':null;
    }
    if(/\bvariable\b/.test(l)){
-    if(/\b(inr|rupees|₹)\b/.test(label)&&!/lpa|lakh/i.test(l))return '[REDACTED_COMPENSATION]';
-    return '2.57';
+    if(/\b(inr|rupees)\b|₹/.test(label)&&!/lpa|lakh/i.test(l))return '[REDACTED_COMPENSATION]';
+    return /lpa|lakh/i.test(l)?'2.57':null;
    }
-   if(/\b(inr|rupees|₹)\b/.test(label)&&!/lpa|lakh/i.test(l))return '5857000';
-   if(/lpa|lakh|ctc/.test(l))return '[REDACTED_COMPENSATION]';
-   return numeric?'5857000':'[REDACTED_COMPENSATION] LPA';
+   if(/\b(inr|rupees)\b|₹/.test(label)&&!/lpa|lakh/i.test(l))return '5857000';
+   if(/lpa|lakh/.test(l))return '[REDACTED_COMPENSATION]';
+   return type==='number'?null:'[REDACTED_COMPENSATION] LPA';
   }
   if(/\b(expected|desired)\b/.test(l)&&/\b(ctc|compensation|salary|package)\b/.test(l)&&type!=='number')
    return 'Open for discussion';
