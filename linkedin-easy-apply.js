@@ -140,6 +140,32 @@ async function run(page,base,identity,state,save){
   'first name':String(profile.fullName||'').split(' ')[0],
   'last name':String(profile.fullName||'').split(' ').slice(1).join(' ')
  };
+ // Explicit candidate-confirmed compensation and availability facts.
+ // Match only unambiguous field labels; units determine numeric representation.
+ function verifiedScreeningValue(label,type){
+  const l=norm(label);
+  const numeric=type==='number'||/(\bnumber\b|\bdays\b|\blpa\b|\blakhs?\b|\binr\b|\bannual\b)/i.test(label);
+  if(/notice period|days? (?:of )?notice|how soon can you join|joining availability|availability to join/i.test(l)){
+   if(/how soon can you join/i.test(l) && !numeric)return 'Immediate';
+   return numeric?'0':'Immediate Joiner';
+  }
+  if(/\b(current|present|existing)\b/.test(l)&&/\b(ctc|compensation|salary|package|pay)\b/.test(l)){
+   if(/\bfixed\b/.test(l)){
+    if(/\b(inr|rupees|₹)\b/.test(label)&&!/lpa|lakh/i.test(l))return '[REDACTED_COMPENSATION]';
+    return '55';
+   }
+   if(/\bvariable\b/.test(l)){
+    if(/\b(inr|rupees|₹)\b/.test(label)&&!/lpa|lakh/i.test(l))return '[REDACTED_COMPENSATION]';
+    return '2.57';
+   }
+   if(/\b(inr|rupees|₹)\b/.test(label)&&!/lpa|lakh/i.test(l))return '5857000';
+   if(/lpa|lakh|ctc/.test(l))return '[REDACTED_COMPENSATION]';
+   return numeric?'5857000':'[REDACTED_COMPENSATION] LPA';
+  }
+  if(/\b(expected|desired)\b/.test(l)&&/\b(ctc|compensation|salary|package)\b/.test(l)&&type!=='number')
+   return 'Open for discussion';
+  return null;
+ }
  // Never auto-answer screening questions/EEO questions from an inferred value.
  let handoffs=0;
  for(let step=0;step<8;step++){
@@ -149,7 +175,7 @@ async function run(page,base,identity,state,save){
   for(const f of inputs){
    if(f.type==='file'||f.type==='checkbox'||f.type==='radio'||f.type==='select-one')continue;
    const key=norm(f.label).replace(/\s*\*$/,'');
-   const val=person[key];
+   const val=person[key] ?? verifiedScreeningValue(f.label,f.type);
    if(!val){if(f.required&&!f.value)unresolved.push(f.label||'Unlabelled required field');continue;}
    if(f.value){
     const digits=x=>String(x||'').replace(/\D/g,'');
