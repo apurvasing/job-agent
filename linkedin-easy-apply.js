@@ -14,7 +14,7 @@ async function humanHandoff(unresolved){
   return !/^(stop|quit|exit)$/i.test(answer.trim());
  }finally{rl.close();}
 }
-async function modal(page){
+async function scanModal(page){
  // A LinkedIn messaging overlay may be the only [role=dialog].
  // Prefer a unique application-root structure, including resumed steps
  // where "Apply to ..." no longer appears in the heading.
@@ -56,6 +56,20 @@ async function modal(page){
  if(scan.matches===1)return {root:page.locator('[data-jobagent-easy-apply-dialog="yes"]')};
  return {reason:scan.matches?'Multiple verified application modals':'No verified Easy Apply modal (messaging dialogs ignored)',diagnostic:scan.evidence};
 }
+async function modal(page){
+ let found=await scanModal(page);
+ if(found.root)return found;
+ // LinkedIn can mount the heading before the form controls. Retry briefly
+ // instead of clicking Easy Apply a second time into a half-open modal.
+ for(let attempt=0;attempt<4;attempt++){
+  const headingOnly=(found.diagnostic||[]).some(x=>x.applyHeading&&!x.messaging);
+  if(!headingOnly)break;
+  await page.waitForTimeout(650);
+  found=await scanModal(page);
+  if(found.root)return found;
+ }
+ return found;
+}
 async function fields(root){
  return root.evaluate(el=>{
   const vis=e=>!!e.getClientRects().length;
@@ -84,7 +98,14 @@ async function stepSignature(page){
 async function run(page,base,identity,state,save){
  if(!state.jobDescription||state.descriptionHash!==require('node:crypto').createHash('sha256').update(state.jobDescription).digest('hex'))
   return {status:'blocked',reason:'Job description identity/hash not verified'};
- const opened=await modal(page);
+ let opened=await modal(page);
+ if(!opened.root && (opened.diagnostic||[]).some(x=>x.applyHeading&&!x.messaging)){
+  console.log('EASY APPLY HEADING WITHOUT FORM:',JSON.stringify(opened.diagnostic));
+  if(await humanHandoff(['LinkedIn shows the application heading but has not mounted its form. Check the current application in Chrome and press ENTER once the fields appear'])){
+   opened=await modal(page);
+  }
+  if(!opened.root)return {status:'blocked',reason:'Application heading visible but form controls not mounted',diagnostic:opened.diagnostic||[]};
+ }
  if(!opened.root){
   // LinkedIn can render an Easy Apply control in sticky headers, sidebars,
   // and recommended-job cards. Prefer the active job-details pane.
