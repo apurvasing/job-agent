@@ -108,20 +108,40 @@ async function run(page,base,identity,state,save){
    }
    return {found:false,total:all.length};
   });
-  if(!discovered.found)return {status:'blocked',reason:'No unique active-job Easy Apply button',discovery:discovered};
-  await pause(page);
-  try{
-   await page.locator('[data-jobagent-easy-apply-trigger="1"]').click({timeout:6000});
+  if(!discovered.found){
+   console.log('EASY APPLY LAUNCH DIAGNOSTIC:',JSON.stringify({discovery:discovered,modal:opened.diagnostic||[]}));
+   if(await humanHandoff(['Open Easy Apply for the current LinkedIn job in Chrome; close any messaging overlay if necessary'])){
+    const manuallyOpened=await modal(page);
+    if(!manuallyOpened.root)return {status:'blocked',reason:'Easy Apply modal still not found after handoff',diagnostic:manuallyOpened.diagnostic||[]};
+   }else return {status:'blocked',reason:'No unique active-job Easy Apply button',discovery:discovered};
+  }
+  if(discovered.found){
+   await pause(page);
+   try{
+    await page.locator('[data-jobagent-easy-apply-trigger="1"]').click({timeout:6000});
   }catch(e){
    // A native dialog can mount between discovery and click. Never force a
    // click through its overlay; resume the visible modal instead.
    const concurrent=await modal(page);
-   if(!concurrent.root)return {status:'blocked',reason:'Apply click failed without a verified modal',detail:String(e.message||e).slice(0,220)};
+   if(!concurrent.root){
+    console.log('EASY APPLY CLICK DIAGNOSTIC:',JSON.stringify({error:String(e.message||e).split('\\n')[0],modal:concurrent.diagnostic||[]}));
+    if(!await humanHandoff(['Click Easy Apply for the current job manually in Chrome, then press ENTER']))
+     return {status:'blocked',reason:'Apply click failed without a verified modal'};
+   }
+  }
   }
   await pause(page);
  }
- const check=await modal(page);
- if(!check.root)return {status:'blocked',reason:check.reason};
+ let check=await modal(page);
+ if(!check.root){
+  // Distinguish a failed launch from a detector miss. Do not click Apply
+  // again blindly; let the user open/repair the current form once.
+  console.log('EASY APPLY MODAL DIAGNOSTIC:',JSON.stringify({reason:check.reason,evidence:check.diagnostic||[]}));
+  if(await humanHandoff(['Open or reveal the Easy Apply form for this job in Chrome, then press ENTER'])){
+   check=await modal(page);
+  }
+  if(!check.root)return {status:'blocked',reason:check.reason,diagnostic:check.diagnostic||[]};
+ }
  const root=check.root;
  const heading=await root.innerText();
  if(/application submitted|application sent/i.test(heading))return {status:'blocked',reason:'Already submitted'};
