@@ -15,32 +15,46 @@ async function humanHandoff(unresolved){
  }finally{rl.close();}
 }
 async function modal(page){
- // LinkedIn messaging popovers are also [role="dialog"]. They must never
- // masquerade as an Easy Apply form, even when they are the only dialog.
- const dialogs=page.locator('dialog[open]:visible,[role="dialog"]:visible,.jobs-easy-apply-modal:visible');
- const matches=[];
- for(let i=0;i<await dialogs.count();i++){
-  const candidate=dialogs.nth(i);
-  const isApplication=await candidate.evaluate(el=>{
-   const tidy=s=>String(s||'').replace(/\s+/g,' ').trim();
-   const headings=[...el.querySelectorAll('h1,h2,h3,[role="heading"]')].map(e=>tidy(e.innerText));
-   const hasApplyHeading=headings.some(h=>/^Apply to\s+\S/i.test(h));
-   const knownApplyClass=el.matches('.jobs-easy-apply-modal') ||
+ // A LinkedIn messaging overlay may be the only [role=dialog].
+ // Prefer a unique application-root structure, including resumed steps
+ // where "Apply to ..." no longer appears in the heading.
+ const scan=await page.evaluate(()=>{
+  const visible=e=>!!e.getClientRects().length &&
+    getComputedStyle(e).visibility!=='hidden';
+  const tidy=s=>String(s||'').replace(/\s+/g,' ').trim();
+  const selector='dialog[open],[role="dialog"],.jobs-easy-apply-modal';
+  const nodes=[...document.querySelectorAll(selector)].filter(visible);
+  const evidence=nodes.map((el,i)=>{
+   const text=tidy(el.innerText);
+   const headings=[...el.querySelectorAll('h1,h2,h3,[role="heading"]')]
+     .map(h=>tidy(h.innerText));
+   const flow=[...el.querySelectorAll('button')].filter(visible)
+     .map(b=>tidy(b.innerText||b.getAttribute('aria-label')))
+     .filter(x=>/^(Next|Continue|Review|Submit application)$/i.test(x));
+   const applicationClass=el.matches('.jobs-easy-apply-modal,.jobs-easy-apply-content') ||
      !!el.querySelector('.jobs-easy-apply-content,.jobs-easy-apply-modal');
-   const hasForm=!!el.querySelector('input,select,textarea,[data-test-form-element],form');
-   const hasFlowButtons=[...el.querySelectorAll('button')].some(b=>
-     /^(Next|Continue|Review|Submit application)$/i.test(tidy(b.innerText)));
-   return (hasApplyHeading || knownApplyClass) && (hasForm || hasFlowButtons);
-  }).catch(()=>false);
-  if(isApplication)matches.push(candidate);
- }
- if(matches.length===1)return {root:matches[0]};
- // Nested selectors can point to the same application; use the innermost.
- if(matches.length>1){
-  const nodes=await Promise.all(matches.map(m=>m.evaluate(e=>e.outerHTML.slice(0,200)).catch(()=>'')));
-  return {reason:'Multiple application-modal candidates',count:matches.length,diagnostic:nodes};
- }
- return {reason:'No verified Easy Apply modal (messaging dialogs ignored)',count:await dialogs.count()};
+   const pageProgress=/\b\d+\s*\/\s*\d+\s*pages?\b/i.test(text);
+   const applyHeading=headings.some(h=>/^Apply to\s+\S/i.test(h));
+   const messaging=!!el.closest('.msg-overlay-container,.msg-convo-wrapper') ||
+      /(?:^|\s)close your conversation with\b/i.test(text.slice(0,220));
+   const hasFields=!!el.querySelector('input,select,textarea,[data-test-form-element],form');
+   const score=messaging?0:(applicationClass?3:0)+(pageProgress?3:0)+(applyHeading?2:0)+
+      ((hasFields||flow.length>0)?1:0);
+   return {i,score,applicationClass,pageProgress,applyHeading,
+     messaging,flow,tag:el.tagName};
+  });
+  const eligible=evidence.filter(e=>e.score>=4 && !e.messaging);
+  // Prefer smallest nested application dialog when multiple selectors match.
+  const maximal=eligible.filter(a=>!eligible.some(b=>b.i!==a.i &&
+    nodes[a.i].contains(nodes[b.i]) && !nodes[b.i].contains(nodes[a.i])));
+  document.querySelectorAll('[data-jobagent-easy-apply-dialog]').forEach(e=>
+    e.removeAttribute('data-jobagent-easy-apply-dialog'));
+  if(maximal.length===1)nodes[maximal[0].i].setAttribute('data-jobagent-easy-apply-dialog','yes');
+  return {matches:maximal.length,evidence:evidence.map(({i,score,applicationClass,pageProgress,applyHeading,messaging,flow})=>
+    ({i,score,applicationClass,pageProgress,applyHeading,messaging,flow}))};
+ });
+ if(scan.matches===1)return {root:page.locator('[data-jobagent-easy-apply-dialog="yes"]')};
+ return {reason:scan.matches?'Multiple verified application modals':'No verified Easy Apply modal (messaging dialogs ignored)',diagnostic:scan.evidence};
 }
 async function fields(root){
  return root.evaluate(el=>{
