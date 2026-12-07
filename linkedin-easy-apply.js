@@ -164,9 +164,9 @@ async function run(page,base,identity,state,save){
   if(/^(?:your\s+)?(?:notice|notice period)\??$/.test(l))
    return type==='number'?'0':'0';
   if(/^(?:your\s+)?ectc\??$/.test(l))
-   return type==='number'?null:'Open for discussion';
+   return '[REDACTED_COMPENSATION]';
   if(/^(?:your\s+)?ctc\??$/.test(l))
-   return type==='number'?null:'[REDACTED_COMPENSATION] LPA';
+   return '5857000';
   if(/notice period|days? (?:of )?notice|how soon can you join|joining availability|availability to join/i.test(l)){
    if(/how soon can you join/i.test(l) && !numeric)return 'Immediate';
    return numeric?'0':'Immediate Joiner';
@@ -182,10 +182,10 @@ async function run(page,base,identity,state,save){
    }
    if(/\b(inr|rupees)\b|₹/.test(label)&&!/lpa|lakh/i.test(l))return '5857000';
    if(/lpa|lakh/.test(l))return '[REDACTED_COMPENSATION]';
-   return type==='number'?null:'[REDACTED_COMPENSATION] LPA';
+   return '5857000';
   }
-  if(/\b(expected|desired)\b/.test(l)&&/\b(ctc|compensation|salary|package)\b/.test(l)&&type!=='number')
-   return 'Open for discussion';
+  if(/\b(expected|desired)\b/.test(l)&&/\b(ctc|compensation|salary|package)\b/.test(l))
+   return /lpa|lakh/.test(l)?'65':'[REDACTED_COMPENSATION]';
   return null;
  }
  // Never auto-answer screening questions/EEO questions from an inferred value.
