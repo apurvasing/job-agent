@@ -386,6 +386,10 @@ async function run(){
     const action=listing.actions[0];
     if(action.label.toLowerCase()==='easy apply'){
       const result=await require('./linkedin-easy-apply').run(page,BASE,identity,state,()=>saveSession(file,state));
+      if(result.status==='blocked'||(result.reason&&!/Final LinkedIn review page reached/i.test(result.reason))){
+        await require('./job-agent-diagnostics').capture(page,BASE,identity,result.reason||'Application paused').catch(e=>
+          console.log('DIAGNOSTIC UNAVAILABLE:',String(e.message||e).slice(0,120)));
+      }
       console.log('LINKEDIN EASY APPLY REVIEW:',JSON.stringify(result));
       console.log('STOPPED BEFORE FINAL SUBMISSION.');
       return;
