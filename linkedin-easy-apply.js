@@ -159,6 +159,14 @@ async function run(page,base,identity,state,save){
  function verifiedScreeningValue(label,type){
   const l=norm(label);
   const numeric=type==='number'||/(\bnumber\b|\bdays\b|\blpa\b|\blakhs?\b|\binr\b|\bannual\b)/i.test(label);
+  // Common employer shorthand in LinkedIn screening forms.
+  // Only use confirmed facts for explicit short labels.
+  if(/^(?:your\s+)?(?:notice|notice period)\??$/.test(l))
+   return type==='number'?'0':'0';
+  if(/^(?:your\s+)?ectc\??$/.test(l))
+   return type==='number'?null:'Open for discussion';
+  if(/^(?:your\s+)?ctc\??$/.test(l))
+   return type==='number'?null:'[REDACTED_COMPENSATION] LPA';
   if(/notice period|days? (?:of )?notice|how soon can you join|joining availability|availability to join/i.test(l)){
    if(/how soon can you join/i.test(l) && !numeric)return 'Immediate';
    return numeric?'0':'Immediate Joiner';
