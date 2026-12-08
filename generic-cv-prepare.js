@@ -23,7 +23,7 @@ function repairAudit(work){
   // The auditor may prefix an exact quotation with a section label
   // (for example, 'In the profile: “...”'). Strip only that wrapper;
   // retain the quoted sentence verbatim for unique-match replacement.
-  const wrapped=rawClaim.match(/^In the (?:profile|headline|core skills|experience|education|certifications)\\s*:\\s*[“"]([\\s\\S]*?)[”"]$/i);
+  const wrapped=rawClaim.match(/^In the (?:profile|headline|core skills|experience|education|certifications)\s*:\s*[“"]([\s\S]*?)[”"]$/i);
   const claim=(wrapped?wrapped[1]:rawClaim).trim().replace(/^[“”"']|[“”"']$/g,'');
   const replacement=String(item.suggestedReplacement||'').trim();
   if(!claim||!replacement||claim===replacement)return {done:false,reason:'Replacement missing or unchanged'};
