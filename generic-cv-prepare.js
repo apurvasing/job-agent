@@ -19,7 +19,12 @@ function repairAudit(work){
  let raw=JSON.stringify(candidate);
  let changes=0;
  for(const item of audit.unsupportedClaims){
-  const claim=String(item.claim||'').trim().replace(/^[“”"']|[“”"']$/g,'');
+  const rawClaim=String(item.claim||'').trim();
+  // The auditor may prefix an exact quotation with a section label
+  // (for example, 'In the profile: “...”'). Strip only that wrapper;
+  // retain the quoted sentence verbatim for unique-match replacement.
+  const wrapped=rawClaim.match(/^In the (?:profile|headline|core skills|experience|education|certifications)\\s*:\\s*[“"]([\\s\\S]*?)[”"]$/i);
+  const claim=(wrapped?wrapped[1]:rawClaim).trim().replace(/^[“”"']|[“”"']$/g,'');
   const replacement=String(item.suggestedReplacement||'').trim();
   if(!claim||!replacement||claim===replacement)return {done:false,reason:'Replacement missing or unchanged'};
   // Auditor sometimes describes a headline error rather than quoting its
