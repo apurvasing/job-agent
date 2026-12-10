@@ -71,17 +71,17 @@ async function main() {
     // Attach to the existing LinkedIn Jobs tab, including the /jobs/ landing page.
     const page = [...pages].reverse().find(p => /^https?:\/\/(?:www\.)?linkedin\.com\/jobs(?:\/|\?|$)/i.test(p.url()));
     if (!page) throw new Error('No LinkedIn Jobs tab found in the connected Chrome window. Open LinkedIn Jobs and try again.');
-    if (/\/jobs\/view\/\d+/.test(page.url())) {
-      throw new Error('The connected tab is an individual job page. Open LinkedIn Jobs search or use the Jobs landing page.');
-    }
-    // If the user is on the Jobs landing page, navigate the connected tab to a useful default search.
-    if (/\/jobs\/?(?:\?.*)?$/i.test(new URL(page.url()).pathname + new URL(page.url()).search) &&
-        !/\/jobs\/(search|collections)(?:\/|\?|$)/i.test(page.url())) {
-      const searchUrl = process.env.JOB_DISCOVERY_SEARCH_URL ||
-        'https://www.linkedin.com/jobs/search/?keywords=Product%20Manager&location=India';
-      console.log('Opening LinkedIn job search in connected tab:', searchUrl);
-      await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-      await page.waitForTimeout(2500);
+    // LinkedIn's SPA often changes the address to /jobs/view/<id> when a
+    // result is selected. Discovery must start from search results, so reset
+    // that tab to the configured search instead of stopping on the detail URL.
+    const defaultSearchUrl = process.env.JOB_DISCOVERY_SEARCH_URL ||
+      'https://www.linkedin.com/jobs/search/?keywords=Product%20Manager&location=India';
+    if (/\/jobs\/view\/\d+/.test(page.url()) ||
+        (/\/jobs\/?(?:\?.*)?$/i.test(new URL(page.url()).pathname + new URL(page.url()).search) &&
+         !/\/jobs\/(search|collections)(?:\/|\?|$)/i.test(page.url()))) {
+      console.log('Returning connected tab to LinkedIn job search:', defaultSearchUrl);
+      await page.goto(defaultSearchUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await page.waitForTimeout(2800);
     }
     if (/\/login(?:\/|\?|$)/i.test(page.url())) {
       throw new Error('LinkedIn redirected this tab to login. Sign in to LinkedIn in the connected Chrome window, then rerun discovery.');
@@ -261,6 +261,9 @@ async function main() {
 
     const matched = results.filter(x => x.matchScore >= MIN_SCORE);
     const savedCount = results.filter(x => x.savedOnLinkedIn).length;
+    if (results.length === 0) {
+      throw new Error('No usable job descriptions were extracted. No jobs were scored or saved; keep the LinkedIn search tab open and share the full diagnostic output above.');
+    }
     console.log('\nDISCOVERY COMPLETE');
     console.log('Scanned:', results.length, '| matched:', matched.length, '| saved/verified:', savedCount);
     console.log('Saved jobs are now in LinkedIn → My jobs → Saved.');
