@@ -236,10 +236,16 @@ async function main() {
             controlInfo.push({ locator: el, ...info });
           }
           const describe = x => [x.aria, x.title, x.text, x.control].join(' ').replace(/\\s+/g, ' ').trim();
-          const savedControl = controlInfo.find(x =>
-            /\\b(saved|remove saved|unsave)\\b/i.test(describe(x)) && !/search/i.test(describe(x)));
-          const saveControl = controlInfo.find(x =>
-            /\\bsave\\b/i.test(describe(x)) && !/\\bsaved\\b|search/i.test(describe(x)));
+          // Use string checks rather than regex word boundaries: the prior
+          // generated regex was double-escaped and never matched "Save the job".
+          const savedControl = controlInfo.find(x => {
+            const label = describe(x).toLowerCase();
+            return label.includes('saved') || label.includes('unsave') || label.includes('remove saved');
+          });
+          const saveControl = controlInfo.find(x => {
+            const label = describe(x).toLowerCase();
+            return label.includes('save') && !label.includes('saved') && !label.includes('search');
+          });
           if (savedControl) {
             saved = true; saveStatus = 'already-saved';
           } else if (saveControl) {
@@ -257,7 +263,10 @@ async function main() {
               }));
               after.push([info.aria, info.title, info.text, info.control].join(' '));
             }
-            saved = after.some(x => /\\b(saved|remove saved|unsave)\\b/i.test(x) && !/search/i.test(x));
+            saved = after.some(x => {
+              const label = x.toLowerCase();
+              return label.includes('saved') || label.includes('unsave') || label.includes('remove saved');
+            });
             saveStatus = saved ? 'saved-and-verified' : 'save-clicked-not-confirmed';
           } else {
             saveStatus = 'save-button-not-found';
