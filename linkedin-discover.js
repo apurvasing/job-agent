@@ -66,16 +66,28 @@ async function dismissVerificationDialog(page) {
 async function main() {
   const browser = await chromium.connectOverCDP(CDP);
   try {
-    const context = browser.contexts()[0];
-    const pages = context?.pages().filter(p => !p.isClosed()) || [];
-    // Attach to the existing LinkedIn Jobs tab, including the /jobs/ landing page.
-    const page = [...pages].reverse().find(p => /^https?:\/\/(?:www\.)?linkedin\.com\/jobs(?:\/|\?|$)/i.test(p.url()));
-    if (!page) throw new Error('No LinkedIn Jobs tab found in the connected Chrome window. Open LinkedIn Jobs and try again.');
-    // LinkedIn's SPA often changes the address to /jobs/view/<id> when a
-    // result is selected. Discovery must start from search results, so reset
-    // that tab to the configured search instead of stopping on the detail URL.
+    const contexts = browser.contexts();
+    const context = contexts[0];
+    const pages = contexts.flatMap(c => c.pages()).filter(p => !p.isClosed());
+    // Prefer an existing LinkedIn Jobs tab. If the user has LinkedIn open on
+    // another page (feed, profile, messaging), safely reuse that authenticated
+    // tab and navigate it to the configured Jobs search instead of failing.
+    const linkedInPages = pages.filter(p => /^https?:\/\/(?:www\.)?linkedin\.com\//i.test(p.url()));
+    let page = [...linkedInPages].reverse().find(p => /^https?:\/\/(?:www\.)?linkedin\.com\/jobs(?:\/|\?|$)/i.test(p.url()));
     const defaultSearchUrl = process.env.JOB_DISCOVERY_SEARCH_URL ||
       'https://www.linkedin.com/jobs/search/?keywords=Product%20Manager&geoUrn=%5B%22102713980%22%2C%22104305776%22%5D';
+    if (!page && linkedInPages.length) {
+      page = linkedInPages[linkedInPages.length - 1];
+      console.log('No Jobs tab found; reusing authenticated LinkedIn tab:', page.url());
+      await page.goto(defaultSearchUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await page.waitForTimeout(2800);
+    }
+    if (!page) {
+      const openTabs = pages.map(p => p.url()).slice(0, 12);
+      throw new Error('No LinkedIn tab found in the connected Chrome session. Open LinkedIn and sign in, then rerun. Connected tabs: ' + JSON.stringify(openTabs));
+    }
+    // LinkedIn's SPA often changes the address to /jobs/view/<id>. Discovery must
+    // start from search results, so reset a selected-detail URL to the search.
     if (/\/jobs\/view\/\d+/.test(page.url()) ||
         (/\/jobs\/?(?:\?.*)?$/i.test(new URL(page.url()).pathname + new URL(page.url()).search) &&
          !/\/jobs\/(search|collections)(?:\/|\?|$)/i.test(page.url()))) {
