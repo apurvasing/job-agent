@@ -287,7 +287,8 @@ async function main() {
     }
     console.log('\nDISCOVERY COMPLETE');
     console.log('Scanned:', results.length, '| matched:', matched.length, '| saved/verified:', savedCount);
-    console.log('Saved jobs are now in LinkedIn → My jobs → Saved.');
+    if (savedCount > 0) console.log('Verified saved jobs are in LinkedIn → My jobs → Saved.');
+    else console.log('No jobs were verified as saved. Check SAVE CONTROL DIAGNOSTIC before treating this run as complete.');
     console.log('No local tracker files were created. No applications were opened or submitted.');
   } finally {
     await browser.close().catch(() => {});
