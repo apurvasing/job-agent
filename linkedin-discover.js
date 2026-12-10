@@ -97,10 +97,13 @@ async function main() {
     const defaultSearchUrl = process.env.JOB_DISCOVERY_SEARCH_URL ||
       'https://www.linkedin.com/jobs/search/?keywords=Product%20Manager&geoUrn=%5B%22102713980%22%2C%22104305776%22%5D';
     if (!page && linkedInPages.length) {
-      page = linkedInPages[linkedInPages.length - 1];
-      console.log('No Jobs tab found; reusing authenticated LinkedIn tab:', page.url());
+      const sourcePage = linkedInPages[linkedInPages.length - 1];
+      console.log('No Jobs tab found; opening a fresh authenticated LinkedIn search tab from:', sourcePage.url());
+      // A clean tab avoids LinkedIn retaining the selected job-details route
+      // from Jobs Tracker or a prior /jobs/view page.
+      page = await sourcePage.context().newPage();
       await page.goto(defaultSearchUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-      await page.waitForTimeout(2800);
+      await page.waitForTimeout(4500);
     }
     if (!page) {
       const openTabs = pages.map(p => p.url()).slice(0, 12);
@@ -108,17 +111,28 @@ async function main() {
     }
     // LinkedIn's SPA often changes the address to /jobs/view/<id>. Discovery must
     // start from search results, so reset a selected-detail URL to the search.
-    if (/\/jobs\/view\/\d+/.test(page.url()) ||
-        (/\/jobs\/?(?:\?.*)?$/i.test(new URL(page.url()).pathname + new URL(page.url()).search) &&
-         !/\/jobs\/(search|collections)(?:\/|\?|$)/i.test(page.url()))) {
-      console.log('Returning connected tab to LinkedIn job search:', defaultSearchUrl);
+    if (/\/jobs\/(view|search-results|jobs-tracker)(?:\/|\?|$)/i.test(page.url()) &&
+        !/\/jobs\/search\/(?:\?|$)/i.test(page.url())) {
+      console.log('Current tab is a selected-job/tracker route; opening a clean search tab:', defaultSearchUrl);
+      const oldPage = page;
+      page = await oldPage.context().newPage();
       await page.goto(defaultSearchUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-      await page.waitForTimeout(2800);
+      await page.waitForTimeout(4500);
     }
     if (/\/login(?:\/|\?|$)/i.test(page.url())) {
       throw new Error('LinkedIn redirected this tab to login. Sign in to LinkedIn in the connected Chrome window, then rerun discovery.');
     }
     console.log('LinkedIn discovery page:', page.url());
+    if (/\/jobs\/(view|search-results|jobs-tracker)(?:\/|\?|$)/i.test(page.url()) &&
+        !/\/jobs\/search\/(?:\?|$)/i.test(page.url())) {
+      const routeState = await page.evaluate(() => ({
+        url: location.href,
+        title: document.title,
+        visibleJobLinks: [...document.querySelectorAll('a[href*="/jobs/view/"]')].filter(a => a.getClientRects().length).length,
+        bodyPreview: (document.body?.innerText || '').slice(0, 500)
+      }));
+      throw new Error('LinkedIn redirected the fresh search tab to a selected-job/tracker page instead of search results. No jobs were scanned or saved. Route diagnostic: ' + JSON.stringify(routeState));
+    }
     await dismissVerificationDialog(page);
     // Dismiss blocking overlays before touching the results list.
     await dismissVerificationDialog(page);
