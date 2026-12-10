@@ -71,9 +71,41 @@ async function main() {
       throw new Error('LinkedIn redirected this tab to login. Sign in to LinkedIn in the connected Chrome window, then rerun discovery.');
     }
     console.log('LinkedIn discovery page:', page.url());
-    const cards = page.locator('li[data-occludable-job-id], .jobs-search-results__list-item, [data-job-id]');
-    const cardCount = await cards.count();
-    if (!cardCount) throw new Error('No job cards detected. Ensure LinkedIn search results are loaded and visible.');
+    // LinkedIn frequently changes the outer card markup. Wait for results and
+    // fall back to the visible job links if the legacy card selectors are absent.
+    await page.waitForTimeout(1800);
+    const cardSelector = [
+      'li[data-occludable-job-id]',
+      '.jobs-search-results__list-item',
+      '[data-job-id]',
+      '.job-card-container',
+      '.jobs-search-results-list__list-item',
+      'li.scaffold-layout__list-item'
+    ].join(', ');
+    let cards = page.locator(cardSelector);
+    let cardCount = await cards.count();
+    if (!cardCount) {
+      const jobLinks = page.locator('a[href*="/jobs/view/"]');
+      const linkCount = await jobLinks.count();
+      console.log('Legacy card selectors found 0; job-detail links found:', linkCount);
+      if (linkCount) {
+        // The link's parent is a safe minimal fallback; saving is attempted in
+        // the selected job details panel if the button is outside this wrapper.
+        cards = jobLinks.locator('xpath=..');
+        cardCount = await cards.count();
+      }
+    }
+    if (!cardCount) {
+      const diagnostics = await page.evaluate(() => ({
+        title: document.title,
+        url: location.href,
+        bodyText: (document.body?.innerText || '').slice(0, 900),
+        jobLinks: document.querySelectorAll('a[href*="/jobs/view/"]').length,
+        listItems: document.querySelectorAll('[role="listitem"], li').length
+      }));
+      console.log('Search page diagnostics:', JSON.stringify(diagnostics));
+      throw new Error('No LinkedIn job cards or job links detected after waiting. Check whether results loaded or LinkedIn requires sign-in.');
+    }
     const count = Math.min(cardCount, MAX_JOBS);
     console.log('Loaded job cards:', cardCount, '| scanning:', count, '| threshold:', MIN_SCORE);
 
