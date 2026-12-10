@@ -48,18 +48,38 @@ function scoreJob(title, description) {
 }
 
 async function dismissVerificationDialog(page) {
+  // Close LinkedIn overlays that can block the results list or job controls.
   const dialogs = page.getByRole('dialog');
   for (let i = 0; i < await dialogs.count(); i++) {
     const dialog = dialogs.nth(i);
     if (!(await dialog.isVisible().catch(() => false))) continue;
     const text = clean(await dialog.innerText().catch(() => ''));
-    if (!/verification/i.test(text)) continue;
-    const done = dialog.getByRole('button', { name: /^done$/i });
-    const close = dialog.getByRole('button', { name: /close/i });
-    if (await done.count()) await done.first().click().catch(() => {});
-    else if (await close.count()) await close.first().click().catch(() => {});
+    const closeCandidates = [
+      dialog.getByRole('button', { name: /close|dismiss/i }),
+      dialog.locator('button[aria-label*="Close" i]'),
+      dialog.locator('button[aria-label*="Dismiss" i]'),
+      dialog.locator('button[data-test-modal-close-btn]')
+    ];
+    let closed = false;
+    for (const candidate of closeCandidates) {
+      if (await candidate.count()) {
+        await candidate.first().click({ timeout: 2500 }).catch(() => {});
+        await page.waitForTimeout(350);
+        if (!(await dialog.isVisible().catch(() => false))) { closed = true; break; }
+      }
+    }
+    if (!closed && /preferences match|verification/i.test(text)) {
+      await page.keyboard.press('Escape').catch(() => {});
+      await page.waitForTimeout(300);
+      closed = !(await dialog.isVisible().catch(() => false));
+    }
+    if (closed) console.log('Closed LinkedIn popup:', text.slice(0, 90));
+  }
+  // Some LinkedIn overlays are not exposed with role=dialog.
+  const modalClose = page.locator('[role="dialog"] button[aria-label*="Close" i], .artdeco-modal button[aria-label*="Close" i], button[data-test-modal-close-btn]').first();
+  if (await modalClose.count() && await modalClose.isVisible().catch(() => false)) {
+    await modalClose.click({ timeout: 2500 }).catch(() => {});
     await page.waitForTimeout(300);
-    console.log('Closed LinkedIn company verification popup.');
   }
 }
 
@@ -100,64 +120,61 @@ async function main() {
     }
     console.log('LinkedIn discovery page:', page.url());
     await dismissVerificationDialog(page);
-    // LinkedIn virtualizes its result list. Scroll the actual ancestor of a
-    // job link (identified by overflow + scroll dimensions), not an arbitrary
-    // large div. Track unique job IDs because virtualized lists may keep the
-    // DOM link count constant while replacing cards as the user scrolls.
-    await page.waitForTimeout(2500);
+    // Dismiss blocking overlays before touching the results list.
+    await dismissVerificationDialog(page);
+    await page.waitForTimeout(1200);
+    // The split view has a left results column and a right selected-job pane.
+    // Select the scrollable container on the left that actually owns job links.
     const scrollRounds = Math.max(12, Math.min(40, Number(process.env.JOB_DISCOVERY_SCROLL_ROUNDS || 24)));
     const observedJobIds = new Set();
     let stagnantRounds = 0;
+    let resultsPaneFound = false;
     for (let n = 0; n < scrollRounds; n++) {
       const state = await page.evaluate(() => {
-        const links = [...document.querySelectorAll('a[href*="/jobs/view/"]')];
         const getId = a => (a.href.split('/jobs/view/')[1] || '').split(/[/?#]/)[0];
-        const ids = links.map(getId).filter(Boolean);
-        const first = links.find(a => a.getClientRects().length);
-        let pane = first?.parentElement || null;
-        while (pane && pane !== document.body) {
-          const style = getComputedStyle(pane);
-          const canScroll = pane.scrollHeight > pane.clientHeight + 80 &&
-            /(auto|scroll)/.test(style.overflowY + ' ' + style.overflow);
-          if (canScroll) break;
-          pane = pane.parentElement;
-        }
-        if (!pane || pane === document.body) {
-          const candidates = [...document.querySelectorAll('main, [role="list"], div')]
-            .filter(e => e.getClientRects().length && e.scrollHeight > e.clientHeight + 100 &&
-              e.querySelector('a[href*="/jobs/view/"]'))
-            .sort((a,b) => a.clientHeight - b.clientHeight);
-          pane = candidates[0] || document.scrollingElement;
-        }
+        const links = [...document.querySelectorAll('a[href*="/jobs/view/"]')].filter(a => a.getClientRects().length);
+        const candidates = [...document.querySelectorAll('main, section, ul, [role="list"], div')]
+          .filter(e => e.getClientRects().length && e.scrollHeight > e.clientHeight + 100 &&
+            e.querySelector('a[href*="/jobs/view/"]'))
+          .map(e => {
+            const r = e.getBoundingClientRect();
+            const ownLinks = [...e.querySelectorAll('a[href*="/jobs/view/"]')].filter(a => a.getClientRects().length);
+            const ids = [...new Set(ownLinks.map(getId).filter(Boolean))];
+            const left = Math.min(...ownLinks.map(a => a.getBoundingClientRect().left));
+            return { e, ids, left, width: r.width, height: r.height, count: ownLinks.length };
+          })
+          .filter(x => x.width > 180 && x.height > 150)
+          .sort((a,b) => a.left - b.left || b.ids.length - a.ids.length || b.count - a.count);
+        const chosen = candidates.find(x => x.left < window.innerWidth * 0.55 && x.ids.length) || candidates[0];
+        const pane = chosen?.e || null;
         if (pane) {
-          const before = pane.scrollTop;
-          pane.scrollTop = Math.min(before + Math.max(550, pane.clientHeight * 0.85), pane.scrollHeight);
-          if (pane.scrollTop === before) pane.dispatchEvent(new WheelEvent('wheel', {deltaY: 700, bubbles: true}));
+          pane.scrollTop = Math.min(pane.scrollTop + Math.max(500, pane.clientHeight * 0.8), pane.scrollHeight);
         }
-        window.scrollBy(0, 500);
-        return { ids, hrefs: links.map(a => a.href).slice(0, 8),
-          paneFound: !!pane, paneTag: pane?.tagName || '',
-          paneClass: String(pane?.className || '').slice(0, 220),
-          paneRole: pane?.getAttribute('role') || '',
-          paneOverflow: pane ? getComputedStyle(pane).overflowY : '',
-          scrollTop: pane?.scrollTop || 0,
-          clientHeight: pane?.clientHeight || 0,
-          scrollHeight: pane?.scrollHeight || 0, linkCount: links.length };
+        return {
+          ids: chosen?.ids || links.map(getId).filter(Boolean),
+          hrefs: links.map(a => a.href).slice(0, 12),
+          paneFound: !!pane, paneClass: String(pane?.className || '').slice(0, 180),
+          paneLeft: chosen?.left ?? -1, scrollTop: pane?.scrollTop || 0,
+          scrollHeight: pane?.scrollHeight || 0, visibleLinkCount: links.length
+        };
       });
+      resultsPaneFound ||= state.paneFound;
       const beforeSize = observedJobIds.size;
       for (const id of state.ids) observedJobIds.add(id);
-      await page.waitForTimeout(1100);
-      const nowIds = await page.locator('a[href*="/jobs/view/"]').evaluateAll(as =>
-        as.map(a => (a.href.split('/jobs/view/')[1] || '').split(/[/?#]/)[0]).filter(Boolean));
-      for (const id of nowIds) observedJobIds.add(id);
+      await page.waitForTimeout(1000);
+      const current = await page.evaluate(() => [...document.querySelectorAll('a[href*="/jobs/view/"]')]
+        .filter(a => a.getClientRects().length)
+        .map(a => (a.href.split('/jobs/view/')[1] || '').split(/[/?#]/)[0]).filter(Boolean));
+      for (const id of current) observedJobIds.add(id);
       if (observedJobIds.size === beforeSize) stagnantRounds++;
       else stagnantRounds = 0;
-      console.log('Scroll round', n + 1, '| visible links:', nowIds.length,
-        '| unique jobs observed:', observedJobIds.size, '| scroll pane:', state.paneFound,
-        '| pane:', state.paneTag + '.' + state.paneClass, '| top/height:', state.scrollTop + '/' + state.scrollHeight);
-      if (n === 0) console.log('Initial job hrefs:', JSON.stringify(state.hrefs));
+      console.log('Results scroll', n + 1, '| visible links:', state.visibleLinkCount,
+        '| unique jobs:', observedJobIds.size, '| left pane:', state.paneFound,
+        '| pane left:', state.paneLeft, '| scroll:', state.scrollTop + '/' + state.scrollHeight);
+      if (n === 0) console.log('Visible job links:', JSON.stringify(state.hrefs));
       if (stagnantRounds >= 6) break;
     }
+    if (!resultsPaneFound) console.log('WARNING: Could not identify a dedicated left-side results pane.');
     // Return to the top so the first result remains selectable.
     // LinkedIn frequently changes the outer card markup. Wait for results and
     // fall back to the visible job links if the legacy card selectors are absent.
