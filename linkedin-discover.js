@@ -100,28 +100,55 @@ async function main() {
     }
     console.log('LinkedIn discovery page:', page.url());
     await dismissVerificationDialog(page);
-    // LinkedIn virtualizes its result list. Find the actual scrollable results
-    // container (not just window), scroll in measured increments, and wait for
-    // lazy-loaded cards. Stop only after the list stops growing for several rounds.
+    // LinkedIn virtualizes its result list. Scroll the actual ancestor of a
+    // job link (identified by overflow + scroll dimensions), not an arbitrary
+    // large div. Track unique job IDs because virtualized lists may keep the
+    // DOM link count constant while replacing cards as the user scrolls.
     await page.waitForTimeout(2500);
     const scrollRounds = Math.max(12, Math.min(40, Number(process.env.JOB_DISCOVERY_SCROLL_ROUNDS || 24)));
-    let previousLinks = 0, stagnantRounds = 0;
+    const observedJobIds = new Set();
+    let stagnantRounds = 0;
     for (let n = 0; n < scrollRounds; n++) {
       const state = await page.evaluate(() => {
-        const visible = e => !!e.getClientRects().length;
-        const candidates = [...document.querySelectorAll('main, [role="list"], .scaffold-layout__list, .jobs-search-results-list, .scaffold-layout__list-container, div')]
-          .filter(e => visible(e) && e.scrollHeight > e.clientHeight + 100)
-          .sort((a,b) => (b.scrollHeight-b.clientHeight) - (a.scrollHeight-a.clientHeight));
-        const pane = candidates.find(e => e.querySelector('a[href*="/jobs/view/"]')) || candidates[0];
-        if (pane) pane.scrollTop = Math.min(pane.scrollTop + Math.max(500, pane.clientHeight * 0.8), pane.scrollHeight);
-        return { links: document.querySelectorAll('a[href*="/jobs/view/"]').length, hasPane: !!pane };
+        const links = [...document.querySelectorAll('a[href*="/jobs/view/"]')];
+        const getId = a => (a.href.split('/jobs/view/')[1] || '').split(/[/?#]/)[0];
+        const ids = links.map(getId).filter(Boolean);
+        const first = links.find(a => a.getClientRects().length);
+        let pane = first?.parentElement || null;
+        while (pane && pane !== document.body) {
+          const style = getComputedStyle(pane);
+          const canScroll = pane.scrollHeight > pane.clientHeight + 80 &&
+            /(auto|scroll)/.test(style.overflowY + ' ' + style.overflow);
+          if (canScroll) break;
+          pane = pane.parentElement;
+        }
+        if (!pane || pane === document.body) {
+          const candidates = [...document.querySelectorAll('main, [role="list"], div')]
+            .filter(e => e.getClientRects().length && e.scrollHeight > e.clientHeight + 100 &&
+              e.querySelector('a[href*="/jobs/view/"]'))
+            .sort((a,b) => a.clientHeight - b.clientHeight);
+          pane = candidates[0] || document.scrollingElement;
+        }
+        if (pane) {
+          const before = pane.scrollTop;
+          pane.scrollTop = Math.min(before + Math.max(550, pane.clientHeight * 0.85), pane.scrollHeight);
+          if (pane.scrollTop === before) pane.dispatchEvent(new WheelEvent('wheel', {deltaY: 700, bubbles: true}));
+        }
+        window.scrollBy(0, 500);
+        return { ids, paneFound: !!pane, scrollTop: pane?.scrollTop || 0,
+          scrollHeight: pane?.scrollHeight || 0, linkCount: links.length };
       });
-      await page.waitForTimeout(900);
-      const currentLinks = await page.locator('a[href*="/jobs/view/"]').count();
-      if (currentLinks <= previousLinks && state.links <= previousLinks) stagnantRounds++;
+      const beforeSize = observedJobIds.size;
+      for (const id of state.ids) observedJobIds.add(id);
+      await page.waitForTimeout(1100);
+      const nowIds = await page.locator('a[href*="/jobs/view/"]').evaluateAll(as =>
+        as.map(a => (a.href.split('/jobs/view/')[1] || '').split(/[/?#]/)[0]).filter(Boolean));
+      for (const id of nowIds) observedJobIds.add(id);
+      if (observedJobIds.size === beforeSize) stagnantRounds++;
       else stagnantRounds = 0;
-      previousLinks = Math.max(currentLinks, state.links);
-      if (stagnantRounds >= 5) break;
+      console.log('Scroll round', n + 1, '| visible links:', nowIds.length,
+        '| unique jobs observed:', observedJobIds.size, '| scroll pane:', state.paneFound);
+      if (stagnantRounds >= 6) break;
     }
     // Return to the top so the first result remains selectable.
     // LinkedIn frequently changes the outer card markup. Wait for results and
