@@ -1,12 +1,12 @@
 'use strict';
-// LinkedIn discovery: score visible search results against Apurva's verified
-// product profile, save strong matches on LinkedIn, and maintain a local tracker.
-// This script never opens Apply or submits an application.
+// LinkedIn discovery: score search results against Apurva's verified product profile
+// and save strong matches directly on LinkedIn. This script never opens Apply or submits.
 const { chromium } = require('playwright');
 
 const CDP = process.env.JOB_AGENT_CDP || 'http://127.0.0.1:9223';
 const MIN_SCORE = Number(process.env.JOB_MATCH_THRESHOLD || 65);
-const MAX_JOBS = Math.max(1, Math.min(100, Number(process.env.JOB_DISCOVERY_LIMIT || 50)));
+const MAX_JOBS = Math.max(30, Math.min(100, Number(process.env.JOB_DISCOVERY_LIMIT || 100))); 
+const TARGET_SAVES = Math.max(1, Math.min(100, Number(process.env.JOB_DISCOVERY_TARGET_SAVES || 30)));
 
 const PROFILE = {
   role: ['product manager','senior product manager','technical product manager','group product manager',
@@ -75,7 +75,7 @@ async function main() {
     // result is selected. Discovery must start from search results, so reset
     // that tab to the configured search instead of stopping on the detail URL.
     const defaultSearchUrl = process.env.JOB_DISCOVERY_SEARCH_URL ||
-      'https://www.linkedin.com/jobs/search/?keywords=Product%20Manager&location=India';
+      'https://www.linkedin.com/jobs/search/?keywords=Product%20Manager&geoUrn=%5B%22102713980%22%2C%22104305776%22%5D';
     if (/\/jobs\/view\/\d+/.test(page.url()) ||
         (/\/jobs\/?(?:\?.*)?$/i.test(new URL(page.url()).pathname + new URL(page.url()).search) &&
          !/\/jobs\/(search|collections)(?:\/|\?|$)/i.test(page.url()))) {
@@ -88,18 +88,30 @@ async function main() {
     }
     console.log('LinkedIn discovery page:', page.url());
     await dismissVerificationDialog(page);
-    // Give LinkedIn time to hydrate results, then scroll the results pane to
-    // trigger lazy loading. This is bounded and never clicks Apply.
-    await page.waitForTimeout(2200);
-    const resultsPane = page.locator('.scaffold-layout__list, .jobs-search-results-list, .scaffold-layout__list-container').first();
-    if (await resultsPane.count()) {
-      for (let n = 0; n < 8; n++) {
-        await resultsPane.evaluate(el => { el.scrollTop = el.scrollHeight; });
-        await page.waitForTimeout(650);
-      }
-      await resultsPane.evaluate(el => { el.scrollTop = 0; });
-      await page.waitForTimeout(700);
+    // LinkedIn virtualizes its result list. Find the actual scrollable results
+    // container (not just window), scroll in measured increments, and wait for
+    // lazy-loaded cards. Stop only after the list stops growing for several rounds.
+    await page.waitForTimeout(2500);
+    const scrollRounds = Math.max(12, Math.min(40, Number(process.env.JOB_DISCOVERY_SCROLL_ROUNDS || 24)));
+    let previousLinks = 0, stagnantRounds = 0;
+    for (let n = 0; n < scrollRounds; n++) {
+      const state = await page.evaluate(() => {
+        const visible = e => !!e.getClientRects().length;
+        const candidates = [...document.querySelectorAll('main, [role="list"], .scaffold-layout__list, .jobs-search-results-list, .scaffold-layout__list-container, div')]
+          .filter(e => visible(e) && e.scrollHeight > e.clientHeight + 100)
+          .sort((a,b) => (b.scrollHeight-b.clientHeight) - (a.scrollHeight-a.clientHeight));
+        const pane = candidates.find(e => e.querySelector('a[href*="/jobs/view/"]')) || candidates[0];
+        if (pane) pane.scrollTop = Math.min(pane.scrollTop + Math.max(500, pane.clientHeight * 0.8), pane.scrollHeight);
+        return { links: document.querySelectorAll('a[href*="/jobs/view/"]').length, hasPane: !!pane };
+      });
+      await page.waitForTimeout(900);
+      const currentLinks = await page.locator('a[href*="/jobs/view/"]').count();
+      if (currentLinks <= previousLinks && state.links <= previousLinks) stagnantRounds++;
+      else stagnantRounds = 0;
+      previousLinks = Math.max(currentLinks, state.links);
+      if (stagnantRounds >= 5) break;
     }
+    // Return to the top so the first result remains selectable.
     // LinkedIn frequently changes the outer card markup. Wait for results and
     // fall back to the visible job links if the legacy card selectors are absent.
     const cardSelector = [
@@ -135,12 +147,12 @@ async function main() {
       throw new Error('No LinkedIn job cards or job links detected after waiting. Check whether results loaded or LinkedIn requires sign-in.');
     }
     const count = Math.min(cardCount, MAX_JOBS);
-    console.log('Loaded job cards:', cardCount, '| scanning:', count, '| threshold:', MIN_SCORE);
+    console.log('Loaded job cards:', cardCount, '| scanning:', count, '| threshold:', MIN_SCORE, '| target verified saves:', TARGET_SAVES, '| locations: India + UAE');
     if (cardCount <= 1) console.log('WARNING: LinkedIn exposed only one job link after scrolling; check search filters/results before trusting this run.');
 
     const seen = new Set();
     const results = [];
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < count && results.filter(x => x.savedOnLinkedIn).length < TARGET_SAVES; i++) {
       const card = cards.nth(i);
       try {
         if (!(await card.isVisible().catch(() => false))) continue;
@@ -295,8 +307,9 @@ async function main() {
       throw new Error('No usable job descriptions were extracted. No jobs were scored or saved; keep the LinkedIn search tab open and share the full diagnostic output above.');
     }
     console.log('\nDISCOVERY COMPLETE');
-    console.log('Scanned:', results.length, '| matched:', matched.length, '| saved/verified:', savedCount);
-    if (savedCount > 0) console.log('Verified saved jobs are in LinkedIn → My jobs → Saved.');
+    console.log('Scanned:', results.length, '| matched:', matched.length, '| saved/verified:', savedCount, '| target:', TARGET_SAVES);
+    if (savedCount >= TARGET_SAVES) console.log('Target reached: verified saved jobs are in LinkedIn → My jobs → Saved.');
+    else if (savedCount > 0) console.log('Partial result: LinkedIn exposed only enough qualifying jobs to verify ' + savedCount + ' saves; rerun with broader search filters or more scroll rounds.');
     else console.log('No jobs were verified as saved. Check SAVE CONTROL DIAGNOSTIC before treating this run as complete.');
     console.log('No local tracker files were created. No applications were opened or submitted.');
   } finally {
