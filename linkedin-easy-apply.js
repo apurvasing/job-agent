@@ -430,7 +430,10 @@ async function run(page,base,identity,state,save){
   }
  }
  result.reason ||= 'Maximum safe step count reached';
- result.status='review-needed';
+ // Only the explicitly verified final review page is a successful handoff.
+ // Upload/field/navigation failures must remain blocked, never look ready.
+ result.status=result.reason==='Final LinkedIn review page reached; inspect and submit manually'
+  ? 'review-needed' : 'blocked';
  return result;
 }
 module.exports={run};
