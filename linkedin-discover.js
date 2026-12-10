@@ -212,6 +212,32 @@ async function main() {
     }
     const count = Math.min(cardCount, MAX_JOBS);
     console.log('Loaded job cards:', cardCount, '| scanning:', count, '| threshold:', MIN_SCORE, '| target verified saves:', TARGET_SAVES, '| locations: India + UAE');
+    const paneDiagnostics = await page.evaluate(() => {
+      const visible = e => !!e.getClientRects().length;
+      const link = [...document.querySelectorAll('a[href*="/jobs/view/"]')].find(visible);
+      let pane = link?.parentElement || null;
+      while (pane && pane !== document.body) {
+        const r = pane.getBoundingClientRect();
+        if (r.left < window.innerWidth * 0.6 && pane.scrollHeight > pane.clientHeight + 100) break;
+        pane = pane.parentElement;
+      }
+      const root = pane || document.querySelector('main') || document.body;
+      const selectors = [
+        'li','[role="listitem"]','[data-job-id]','[data-occludable-job-id]',
+        '[data-view-name*="job"]','[class*="job-card"]','[class*="jobCard"]',
+        '[class*="job-result"]','[class*="search-result"]','a[href*="/jobs/view/"]'
+      ];
+      const counts = Object.fromEntries(selectors.map(sel => [sel, root.querySelectorAll(sel).length]));
+      const samples = [...root.querySelectorAll('li, [role="listitem"], [data-job-id], [data-occludable-job-id], [class*="job-card"], [class*="jobCard"], [class*="job-result"], [class*="search-result"]')]
+        .filter(visible).slice(0, 12).map(e => ({
+          tag:e.tagName, cls:String(e.className||'').slice(0,160),
+          jobId:e.getAttribute('data-job-id')||e.getAttribute('data-occludable-job-id')||'',
+          text:(e.innerText||'').trim().slice(0,260)
+        }));
+      return {paneClass:String(root.className||'').slice(0,180),
+        paneText:(root.innerText||'').slice(0,1800), counts, samples};
+    });
+    console.log('LEFT RESULTS DOM DIAGNOSTICS:', JSON.stringify(paneDiagnostics));
     const uniqueResultIds = await page.locator('a[href*="/jobs/view/"]').evaluateAll(as =>
       [...new Set(as.map(a => (a.href.split('/jobs/view/')[1] || '').split(/[/?#]/)[0]).filter(Boolean))]);
     console.log('Unique job IDs currently in DOM:', uniqueResultIds.length, JSON.stringify(uniqueResultIds.slice(0, 20)));
