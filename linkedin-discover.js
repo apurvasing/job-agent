@@ -52,10 +52,23 @@ async function main() {
   try {
     const context = browser.contexts()[0];
     const pages = context?.pages().filter(p => !p.isClosed()) || [];
-    const page = [...pages].reverse().find(p => /linkedin\.com\/jobs\/(search|collections|view)/i.test(p.url()));
-    if (!page) throw new Error('Open a LinkedIn Jobs search-results page in the connected Chrome window first.');
+    // Attach to the existing LinkedIn Jobs tab, including the /jobs/ landing page.
+    const page = [...pages].reverse().find(p => /^https?:\/\/(?:www\.)?linkedin\.com\/jobs(?:\/|\?|$)/i.test(p.url()));
+    if (!page) throw new Error('No LinkedIn Jobs tab found in the connected Chrome window. Open LinkedIn Jobs and try again.');
     if (/\/jobs\/view\/\d+/.test(page.url())) {
-      throw new Error('You are on a single job page. Open LinkedIn Jobs search results first.');
+      throw new Error('The connected tab is an individual job page. Open LinkedIn Jobs search or use the Jobs landing page.');
+    }
+    // If the user is on the Jobs landing page, navigate the connected tab to a useful default search.
+    if (/\/jobs\/?(?:\?.*)?$/i.test(new URL(page.url()).pathname + new URL(page.url()).search) &&
+        !/\/jobs\/(search|collections)(?:\/|\?|$)/i.test(page.url())) {
+      const searchUrl = process.env.JOB_DISCOVERY_SEARCH_URL ||
+        'https://www.linkedin.com/jobs/search/?keywords=Product%20Manager&location=India';
+      console.log('Opening LinkedIn job search in connected tab:', searchUrl);
+      await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await page.waitForTimeout(2500);
+    }
+    if (/\/login(?:\/|\?|$)/i.test(page.url())) {
+      throw new Error('LinkedIn redirected this tab to login. Sign in to LinkedIn in the connected Chrome window, then rerun discovery.');
     }
     console.log('LinkedIn discovery page:', page.url());
     const cards = page.locator('li[data-occludable-job-id], .jobs-search-results__list-item, [data-job-id]');
