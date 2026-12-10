@@ -189,20 +189,30 @@ async function main() {
           }
           const company = [...root.querySelectorAll('a[href*="/company/"]')]
             .filter(visible).map(e => (e.innerText || '').trim()).find(Boolean) || '';
-          const desc = [...root.querySelectorAll('#job-details,.jobs-description-content__text,[class*="jobs-description"]')]
-            .filter(visible).map(e => e.innerText || '').sort((a,b) => b.length-a.length)[0] || '';
+          const descCandidates = [...root.querySelectorAll('#job-details,.jobs-description-content__text,[class*="jobs-description"],[class*="job-details"],[class*="description"]')]
+            .filter(visible).map(e => e.innerText || '').filter(x => x.trim().length > 100)
+            .sort((a,b) => b.length-a.length);
+          const desc = descCandidates[0] || '';
           const buttons = [...root.querySelectorAll('button')].filter(visible)
             .map(b => ({ text: (b.innerText || '').trim(), aria: b.getAttribute('aria-label') || '' }));
-          return { title, company, description: desc, buttons, text: (root.innerText || '').slice(0, 15000) };
+          return { title, company, description: desc, buttons,
+            text: (root.innerText || '').slice(0, 15000),
+            rootTag: root.tagName, rootClass: String(root.className || '').slice(0, 180),
+            descCandidateCount: descCandidates.length };
         });
         const cardLines = cardInfo.text.split('\n').map(clean).filter(Boolean);
         const cardTitle = cardLines.find(x => x.length > 3 &&
           !/^(save|saved|easy apply|promoted|are these results helpful|was this job relevant)$/i.test(x)) || '';
         const title = clean(detail.title || cardTitle);
         const company = clean(detail.company || cardLines[1] || '');
-        const description = clean(detail.description);
+        const description = clean(detail.description || detail.text);
         if (!title || /are these results helpful|was this job relevant|give feedback/i.test(title) || description.length < 120) {
-          console.log('SKIP — insufficient job details:', id, title || '(unknown)');
+          console.log('SKIP — insufficient job details:', id, JSON.stringify({
+            title, company, descriptionLength: description.length,
+            detailTitle: detail.title, rootTag: detail.rootTag, rootClass: detail.rootClass,
+            descCandidateCount: detail.descCandidateCount,
+            textPreview: clean(detail.text).slice(0, 650)
+          }));
           continue;
         }
         const url = 'https://www.linkedin.com/jobs/view/' + id + '/';
