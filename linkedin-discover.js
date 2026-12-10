@@ -102,6 +102,8 @@ async function main() {
             if (el && (el.innerText || '').length > 150) { root = el; break; }
           }
           root ||= document.querySelector('main') || document.body;
+          document.querySelectorAll('[data-jobagent-detail-root]').forEach(e => e.removeAttribute('data-jobagent-detail-root'));
+          root.setAttribute('data-jobagent-detail-root', '1');
           const title = [...root.querySelectorAll('h1,h2')].map(e => (e.innerText || '').trim())
             .find(x => x.length > 2) || '';
           const company = [...root.querySelectorAll('a[href*="/company/"]')]
@@ -125,8 +127,9 @@ async function main() {
         let saved = !!prior?.savedOnLinkedIn;
         let saveStatus = saved ? 'already-saved' : 'not-eligible';
         if (match.score >= MIN_SCORE && !saved) {
-          const saveButton = page.getByRole('button', { name: /^Save$/i });
-          const savedButton = page.getByRole('button', { name: /^Saved$/i });
+          const detailRoot = page.locator('[data-jobagent-detail-root="1"]');
+          const saveButton = detailRoot.getByRole('button', { name: /^Save$/i });
+          const savedButton = detailRoot.getByRole('button', { name: /^Saved$/i });
           if (await savedButton.count() && await savedButton.first().isVisible().catch(() => false)) {
             saved = true; saveStatus = 'already-saved';
           } else if (await saveButton.count() && await saveButton.first().isVisible().catch(() => false)) {
