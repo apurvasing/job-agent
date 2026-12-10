@@ -135,7 +135,13 @@ async function main() {
           if (pane.scrollTop === before) pane.dispatchEvent(new WheelEvent('wheel', {deltaY: 700, bubbles: true}));
         }
         window.scrollBy(0, 500);
-        return { ids, paneFound: !!pane, scrollTop: pane?.scrollTop || 0,
+        return { ids, hrefs: links.map(a => a.href).slice(0, 8),
+          paneFound: !!pane, paneTag: pane?.tagName || '',
+          paneClass: String(pane?.className || '').slice(0, 220),
+          paneRole: pane?.getAttribute('role') || '',
+          paneOverflow: pane ? getComputedStyle(pane).overflowY : '',
+          scrollTop: pane?.scrollTop || 0,
+          clientHeight: pane?.clientHeight || 0,
           scrollHeight: pane?.scrollHeight || 0, linkCount: links.length };
       });
       const beforeSize = observedJobIds.size;
@@ -147,7 +153,9 @@ async function main() {
       if (observedJobIds.size === beforeSize) stagnantRounds++;
       else stagnantRounds = 0;
       console.log('Scroll round', n + 1, '| visible links:', nowIds.length,
-        '| unique jobs observed:', observedJobIds.size, '| scroll pane:', state.paneFound);
+        '| unique jobs observed:', observedJobIds.size, '| scroll pane:', state.paneFound,
+        '| pane:', state.paneTag + '.' + state.paneClass, '| top/height:', state.scrollTop + '/' + state.scrollHeight);
+      if (n === 0) console.log('Initial job hrefs:', JSON.stringify(state.hrefs));
       if (stagnantRounds >= 6) break;
     }
     // Return to the top so the first result remains selectable.
@@ -187,7 +195,10 @@ async function main() {
     }
     const count = Math.min(cardCount, MAX_JOBS);
     console.log('Loaded job cards:', cardCount, '| scanning:', count, '| threshold:', MIN_SCORE, '| target verified saves:', TARGET_SAVES, '| locations: India + UAE');
-    if (cardCount <= 1) console.log('WARNING: LinkedIn exposed only one job link after scrolling; check search filters/results before trusting this run.');
+    const uniqueResultIds = await page.locator('a[href*="/jobs/view/"]').evaluateAll(as =>
+      [...new Set(as.map(a => (a.href.split('/jobs/view/')[1] || '').split(/[/?#]/)[0]).filter(Boolean))]);
+    console.log('Unique job IDs currently in DOM:', uniqueResultIds.length, JSON.stringify(uniqueResultIds.slice(0, 20)));
+    if (uniqueResultIds.length <= 1) console.log('WARNING: LinkedIn exposed only one unique job after scrolling; link count may include duplicate links for the same result.');
 
     const seen = new Set();
     const results = [];
