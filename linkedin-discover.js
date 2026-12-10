@@ -220,28 +220,49 @@ async function main() {
         let saved = false;
         let saveStatus = 'below-threshold';
         if (match.score >= MIN_SCORE) {
-          const cardSave = card.getByRole('button', { name: /^(save|save job)$/i });
-          const cardSaved = card.getByRole('button', { name: /^(saved|saved job)$/i });
           const detailRoot = page.locator('[data-jobagent-detail-root="1"]');
-          const detailSave = detailRoot.getByRole('button', { name: /^(save|save job)$/i });
-          const detailSaved = detailRoot.getByRole('button', { name: /^(saved|saved job)$/i });
-          if ((await cardSaved.count()) && await cardSaved.first().isVisible().catch(() => false)) {
+          const controls = detailRoot.locator('button, [role="button"]');
+          const controlInfo = [];
+          for (let c = 0; c < await controls.count(); c++) {
+            const el = controls.nth(c);
+            if (!(await el.isVisible().catch(() => false))) continue;
+            const info = await el.evaluate(e => ({
+              text: (e.innerText || e.textContent || '').trim(),
+              aria: e.getAttribute('aria-label') || '',
+              title: e.getAttribute('title') || '',
+              control: e.getAttribute('data-control-name') || '',
+              pressed: e.getAttribute('aria-pressed') || ''
+            }));
+            controlInfo.push({ locator: el, ...info });
+          }
+          const describe = x => [x.aria, x.title, x.text, x.control].join(' ').replace(/\\s+/g, ' ').trim();
+          const savedControl = controlInfo.find(x =>
+            /\\b(saved|remove saved|unsave)\\b/i.test(describe(x)) && !/search/i.test(describe(x)));
+          const saveControl = controlInfo.find(x =>
+            /\\bsave\\b/i.test(describe(x)) && !/\\bsaved\\b|search/i.test(describe(x)));
+          if (savedControl) {
             saved = true; saveStatus = 'already-saved';
-          } else if ((await detailSaved.count()) && await detailSaved.first().isVisible().catch(() => false)) {
-            saved = true; saveStatus = 'already-saved';
+          } else if (saveControl) {
+            await saveControl.locator.click({ timeout: 6000 });
+            await page.waitForTimeout(900);
+            const after = [];
+            for (let c = 0; c < await controls.count(); c++) {
+              const el = controls.nth(c);
+              if (!(await el.isVisible().catch(() => false))) continue;
+              const info = await el.evaluate(e => ({
+                text: (e.innerText || e.textContent || '').trim(),
+                aria: e.getAttribute('aria-label') || '',
+                title: e.getAttribute('title') || '',
+                control: e.getAttribute('data-control-name') || ''
+              }));
+              after.push([info.aria, info.title, info.text, info.control].join(' '));
+            }
+            saved = after.some(x => /\\b(saved|remove saved|unsave)\\b/i.test(x) && !/search/i.test(x));
+            saveStatus = saved ? 'saved-and-verified' : 'save-clicked-not-confirmed';
           } else {
-            const target = (await cardSave.count()) && await cardSave.first().isVisible().catch(() => false)
-              ? cardSave.first()
-              : (await detailSave.count()) && await detailSave.first().isVisible().catch(() => false)
-                ? detailSave.first() : null;
-            if (target) {
-              await target.click({ timeout: 6000 });
-              await page.waitForTimeout(650);
-              const cardConfirmed = await card.getByRole('button', { name: /^(saved|saved job)$/i }).first().isVisible().catch(() => false);
-              const detailConfirmed = await detailRoot.getByRole('button', { name: /^(saved|saved job)$/i }).first().isVisible().catch(() => false);
-              saved = cardConfirmed || detailConfirmed;
-              saveStatus = saved ? 'saved-and-verified' : 'save-clicked-not-confirmed';
-            } else saveStatus = 'save-button-not-found';
+            saveStatus = 'save-button-not-found';
+            console.log('SAVE CONTROL DIAGNOSTIC:', JSON.stringify(controlInfo.map(({text,aria,title,control,pressed}) =>
+              ({text,aria,title,control,pressed}))));
           }
         }
         const item = {
