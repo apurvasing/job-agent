@@ -2,13 +2,9 @@
 // LinkedIn discovery: score visible search results against Apurva's verified
 // product profile, save strong matches on LinkedIn, and maintain a local tracker.
 // This script never opens Apply or submits an application.
-const fs = require('fs');
-const path = require('path');
 const { chromium } = require('playwright');
 
 const CDP = process.env.JOB_AGENT_CDP || 'http://127.0.0.1:9223';
-const ROOT = __dirname;
-const TRACKER = path.join(ROOT, 'job_tracker');
 const MIN_SCORE = Number(process.env.JOB_MATCH_THRESHOLD || 65);
 const MAX_JOBS = Math.max(1, Math.min(100, Number(process.env.JOB_DISCOVERY_LIMIT || 50)));
 
@@ -52,7 +48,6 @@ function scoreJob(title, description) {
 }
 
 async function main() {
-  fs.mkdirSync(TRACKER, { recursive: true });
   const browser = await chromium.connectOverCDP(CDP);
   try {
     const context = browser.contexts()[0];
@@ -69,12 +64,7 @@ async function main() {
     const count = Math.min(cardCount, MAX_JOBS);
     console.log('Loaded job cards:', cardCount, '| scanning:', count, '| threshold:', MIN_SCORE);
 
-    const jsonPath = path.join(TRACKER, 'linkedin-jobs.json');
-    let existing = [];
-    if (fs.existsSync(jsonPath)) {
-      try { existing = JSON.parse(fs.readFileSync(jsonPath, 'utf8')); if (!Array.isArray(existing)) existing = []; } catch { existing = []; }
-    }
-    const byId = new Map(existing.map(x => [String(x.jobId), x]));
+    const seen = new Set();
     const results = [];
     for (let i = 0; i < count; i++) {
       const card = cards.nth(i);
@@ -123,23 +113,31 @@ async function main() {
         }
         const url = 'https://www.linkedin.com/jobs/view/' + id + '/';
         const match = scoreJob(title, description);
-        const prior = byId.get(id);
-        let saved = !!prior?.savedOnLinkedIn;
-        let saveStatus = saved ? 'already-saved' : 'not-eligible';
-        if (match.score >= MIN_SCORE && !saved) {
+        let saved = false;
+        let saveStatus = 'below-threshold';
+        if (match.score >= MIN_SCORE) {
+          const cardSave = card.getByRole('button', { name: /^(save|save job)$/i });
+          const cardSaved = card.getByRole('button', { name: /^(saved|saved job)$/i });
           const detailRoot = page.locator('[data-jobagent-detail-root="1"]');
-          const saveButton = detailRoot.getByRole('button', { name: /^Save$/i });
-          const savedButton = detailRoot.getByRole('button', { name: /^Saved$/i });
-          if (await savedButton.count() && await savedButton.first().isVisible().catch(() => false)) {
+          const detailSave = detailRoot.getByRole('button', { name: /^(save|save job)$/i });
+          const detailSaved = detailRoot.getByRole('button', { name: /^(saved|saved job)$/i });
+          if ((await cardSaved.count()) && await cardSaved.first().isVisible().catch(() => false)) {
             saved = true; saveStatus = 'already-saved';
-          } else if (await saveButton.count() && await saveButton.first().isVisible().catch(() => false)) {
-            await saveButton.first().click({ timeout: 6000 });
-            await page.waitForTimeout(500);
-            const confirmed = await page.getByRole('button', { name: /^Saved$/i }).first().isVisible().catch(() => false);
-            saved = confirmed;
-            saveStatus = confirmed ? 'saved' : 'save-not-confirmed';
+          } else if ((await detailSaved.count()) && await detailSaved.first().isVisible().catch(() => false)) {
+            saved = true; saveStatus = 'already-saved';
           } else {
-            saveStatus = 'save-control-not-found';
+            const target = (await cardSave.count()) && await cardSave.first().isVisible().catch(() => false)
+              ? cardSave.first()
+              : (await detailSave.count()) && await detailSave.first().isVisible().catch(() => false)
+                ? detailSave.first() : null;
+            if (target) {
+              await target.click({ timeout: 6000 });
+              await page.waitForTimeout(650);
+              const cardConfirmed = await card.getByRole('button', { name: /^(saved|saved job)$/i }).first().isVisible().catch(() => false);
+              const detailConfirmed = await detailRoot.getByRole('button', { name: /^(saved|saved job)$/i }).first().isVisible().catch(() => false);
+              saved = cardConfirmed || detailConfirmed;
+              saveStatus = saved ? 'saved-and-verified' : 'save-clicked-not-confirmed';
+            } else saveStatus = 'save-button-not-found';
           }
         }
         const item = {
@@ -149,7 +147,7 @@ async function main() {
           status: saved ? 'Saved — ready to review/apply' : (match.score >= MIN_SCORE ? 'Needs save verification' : 'Below match threshold'),
           scannedAt: new Date().toISOString()
         };
-        byId.set(id, { ...prior, ...item });
+        seen.add(id);
         results.push(item);
         console.log((match.score >= MIN_SCORE ? 'MATCH' : 'SKIP') + ' ' + match.score + '% | ' + title + ' | ' + company + ' | ' + saveStatus);
       } catch (e) {
@@ -157,18 +155,12 @@ async function main() {
       }
     }
 
-    const all = [...byId.values()].sort((a,b) => (b.matchScore || 0) - (a.matchScore || 0));
-    fs.writeFileSync(jsonPath, JSON.stringify(all, null, 2) + '\n');
-    const csvPath = path.join(TRACKER, 'linkedin-jobs.csv');
-    const headers = ['jobId','title','company','matchScore','status','savedOnLinkedIn','saveStatus','url','scannedAt','matchReasons'];
-    fs.writeFileSync(csvPath, [headers.join(','), ...all.map(x => headers.map(h => csv(h === 'matchReasons' ? (x.matchReasons || []).join('; ') : x[h])).join(','))].join('\n') + '\n');
     const matched = results.filter(x => x.matchScore >= MIN_SCORE);
     const savedCount = results.filter(x => x.savedOnLinkedIn).length;
     console.log('\nDISCOVERY COMPLETE');
     console.log('Scanned:', results.length, '| matched:', matched.length, '| saved/verified:', savedCount);
-    console.log('Tracker JSON:', jsonPath);
-    console.log('Tracker CSV:', csvPath);
-    console.log('No applications were opened or submitted.');
+    console.log('Saved jobs are now in LinkedIn → My jobs → Saved.');
+    console.log('No local tracker files were created. No applications were opened or submitted.');
   } finally {
     await browser.close().catch(() => {});
   }
