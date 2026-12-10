@@ -47,6 +47,22 @@ function scoreJob(title, description) {
   return { score, reasons, matched: { role: roleHits, domains: domainHits, skills: skillHits, leadership: leadershipHits } };
 }
 
+async function dismissVerificationDialog(page) {
+  const dialogs = page.getByRole('dialog');
+  for (let i = 0; i < await dialogs.count(); i++) {
+    const dialog = dialogs.nth(i);
+    if (!(await dialog.isVisible().catch(() => false))) continue;
+    const text = clean(await dialog.innerText().catch(() => ''));
+    if (!/verification/i.test(text)) continue;
+    const done = dialog.getByRole('button', { name: /^done$/i });
+    const close = dialog.getByRole('button', { name: /close/i });
+    if (await done.count()) await done.first().click().catch(() => {});
+    else if (await close.count()) await close.first().click().catch(() => {});
+    await page.waitForTimeout(300);
+    console.log('Closed LinkedIn company verification popup.');
+  }
+}
+
 async function main() {
   const browser = await chromium.connectOverCDP(CDP);
   try {
@@ -71,6 +87,7 @@ async function main() {
       throw new Error('LinkedIn redirected this tab to login. Sign in to LinkedIn in the connected Chrome window, then rerun discovery.');
     }
     console.log('LinkedIn discovery page:', page.url());
+    await dismissVerificationDialog(page);
     // Give LinkedIn time to hydrate results, then scroll the results pane to
     // trigger lazy loading. This is bounded and never clicks Apply.
     await page.waitForTimeout(2200);
@@ -137,8 +154,14 @@ async function main() {
         });
         const id = jobId(cardInfo.href) || String(cardInfo.id).match(/\d{6,}/)?.[0] || '';
         if (!id) continue;
-        await card.click({ timeout: 7000 });
-        await page.waitForTimeout(850);
+        // Click the actual job-title link rather than the card wrapper:
+        // the wrapper can contain company verification badges that open dialogs.
+        const jobLink = card.locator('a[href*="/jobs/view/"]').first();
+        if (!(await jobLink.count())) continue;
+        await jobLink.click({ timeout: 7000 });
+        await page.waitForTimeout(500);
+        await dismissVerificationDialog(page);
+        await page.waitForTimeout(500);
         const detail = await page.evaluate(() => {
           const visible = e => !!e && !!e.getClientRects().length;
           const selectors = ['.jobs-search__job-details--container', '.jobs-details',
