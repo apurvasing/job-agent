@@ -35,12 +35,15 @@ async function scanModal(page){
      !!el.querySelector('.jobs-easy-apply-content,.jobs-easy-apply-modal');
    const pageProgress=/\b\d+\s*\/\s*\d+\s*pages?\b/i.test(text);
    const applyHeading=headings.some(h=>/^Apply to\s+\S/i.test(h));
+   // The final review screen may have no progress counter or form fields.
+   // A unique Apply-to heading plus the terminal action is strong evidence.
+   const finalReview=applyHeading && flow.some(x=>/^Submit application$/i.test(x));
    const messaging=!!el.closest('.msg-overlay-container,.msg-convo-wrapper') ||
       /(?:^|\s)close your conversation with\b/i.test(text.slice(0,220));
    const hasFields=!!el.querySelector('input,select,textarea,[data-test-form-element],form');
    const score=messaging?0:(applicationClass?3:0)+(pageProgress?3:0)+(applyHeading?2:0)+
-      ((hasFields||flow.length>0)?1:0);
-   return {i,score,applicationClass,pageProgress,applyHeading,
+      ((hasFields||flow.length>0)?1:0)+(finalReview?3:0);
+   return {i,score,applicationClass,pageProgress,applyHeading,finalReview,
      messaging,flow,tag:el.tagName};
   });
   const eligible=evidence.filter(e=>e.score>=4 && !e.messaging);
@@ -50,8 +53,8 @@ async function scanModal(page){
   document.querySelectorAll('[data-jobagent-easy-apply-dialog]').forEach(e=>
     e.removeAttribute('data-jobagent-easy-apply-dialog'));
   if(maximal.length===1)nodes[maximal[0].i].setAttribute('data-jobagent-easy-apply-dialog','yes');
-  return {matches:maximal.length,evidence:evidence.map(({i,score,applicationClass,pageProgress,applyHeading,messaging,flow})=>
-    ({i,score,applicationClass,pageProgress,applyHeading,messaging,flow}))};
+  return {matches:maximal.length,evidence:evidence.map(({i,score,applicationClass,pageProgress,applyHeading,finalReview,messaging,flow})=>
+    ({i,score,applicationClass,pageProgress,applyHeading,finalReview,messaging,flow}))};
  });
  if(scan.matches===1)return {root:page.locator('[data-jobagent-easy-apply-dialog="yes"]')};
  return {reason:scan.matches?'Multiple verified application modals':'No verified Easy Apply modal (messaging dialogs ignored)',diagnostic:scan.evidence};
@@ -180,6 +183,26 @@ async function run(page,base,identity,state,save){
    cv:cvResult,steps:[],submitted:false};
  if(!prepared.valid)return {...result,status:'blocked',reason:'No audited job-specific CV'};
  state.resumePath=prepared.pdf;save();
+ const expectedResumeSize=fs.statSync(prepared.pdf).size;
+ const resumeProofValid=()=>{
+  const proof=state.linkedinResumeUpload;
+  return !!(proof && proof.verified===true && proof.jobId===identity.marker &&
+    proof.pdf===prepared.pdf && proof.size===expectedResumeSize);
+ };
+ // If LinkedIn has restored the final review screen but this job-specific
+ // PDF was not positively uploaded by this agent, do not proceed to submit.
+ const startsOnFinalReview=/\bSubmit application\b/i.test(heading) &&
+   !/select or upload a resume|upload resume/i.test(heading);
+ if(startsOnFinalReview && !resumeProofValid()){
+  if(!await humanHandoff(['The application is on its final review screen, but this run has no verified upload record for the tailored CV. Use Back in LinkedIn to return to the Resume step, upload/confirm the tailored CV, then press ENTER. Do NOT submit the application.']))
+   return {...result,status:'blocked',reason:'Final review reached without verified tailored resume upload'};
+  await pause(page);
+  const returned=await modal(page);
+  if(!returned.root)return {...result,status:'blocked',reason:'Could not verify application after returning to resume step'};
+  const returnedText=await returned.root.innerText();
+  if(/\\bSubmit application\\b/i.test(returnedText) && !/select or upload a resume|upload resume/i.test(returnedText))
+   return {...result,status:'blocked',reason:'Still on final review without verified tailored resume upload'};
+ }
  const profilePath=path.join(base,'profile.json');
  let profile={};
  if(fs.existsSync(profilePath)){try{profile=JSON.parse(fs.readFileSync(profilePath,'utf8')).personal||{};}catch{}}
@@ -262,39 +285,46 @@ async function run(page,base,identity,state,save){
   const resumeStep=/select or upload a resume|upload resume/i.test(text);
   if(resumeStep){
    const filename=path.basename(prepared.pdf);
-   const before=await r.innerText();
-   const listedBefore=before.includes(filename);
-   if(listedBefore){
-    // Filename alone does not establish attachment identity across jobs.
-    upload='listed-before-run; provenance-unverified';
-   }
+   const expectedSize=expectedResumeSize;
+   let chosen=false,chosenInput=null;
    try{
     const inputs=r.locator('input[type="file"]');
     const uploadButtons=r.getByRole('button',{name:/^Upload resume$/i});
-    let chosen=false;
     if(await inputs.count()===1){
+     chosenInput=await inputs.first().elementHandle();
      await inputs.setInputFiles(prepared.pdf,{timeout:7500});
      chosen=true;
     }else if(await uploadButtons.count()===1){
-     // The file input may be created outside the dialog only when clicked.
+     // LinkedIn sometimes creates the file input outside the dialog.
      const button=uploadButtons.first();
      const pickerPromise=page.waitForEvent('filechooser',{timeout:6500}).catch(()=>null);
      await button.click({timeout:5500});
      const picker=await pickerPromise;
      if(picker){
       await picker.setFiles(prepared.pdf,{timeout:7500});
+      chosenInput=await picker.element();
       chosen=true;
-     }else{
-      upload='Upload resume did not open a file chooser';
-     }
+     }else upload='Upload resume did not open a file chooser';
     }else upload='Resume input/button not unique';
     if(chosen){
-     await page.waitForTimeout(1150);
+     await page.waitForTimeout(1500);
      const afterUpload=await r.innerText();
-     const matching=await r.locator('input[type="file"]').evaluateAll((els,name)=>
-       els.some(e=>[...(e.files||[])].some(f=>f.name===name)),filename);
+     const expected={name:filename,size:expectedSize};
+     const domSelected=await page.locator('input[type="file"]').evaluateAll((els,want)=>
+      els.some(e=>[...(e.files||[])].some(file=>file.name===want.name&&file.size===want.size)),expected).catch(()=>false);
+     const handleSelected=chosenInput?await chosenInput.evaluate((e,want)=>
+      [...(e.files||[])].some(file=>file.name===want.name&&file.size===want.size),expected).catch(()=>false):false;
      const fileUi=afterUpload.includes(filename);
-     upload=fileUi?'listed':matching?'file-input-selected; listing-unverified':'selected-unverified';
+     const exactFileSelected=domSelected||handleSelected;
+     if(exactFileSelected && fileUi){
+      upload='verified';
+      state.linkedinResumeUpload={jobId:identity.marker,pdf:prepared.pdf,size:expectedSize,
+       verified:true,uploadedAt:new Date().toISOString()};
+      save();
+     }else{
+      upload=exactFileSelected?'file-selected-but-not-confirmed-in-LinkedIn-UI':
+       fileUi?'filename-visible-but-file-selection-unverified':'upload-not-confirmed';
+     }
     }
    }catch(e){
     upload='failed: '+String(e.message||e).split('\\n')[0].slice(0,150);
@@ -340,7 +370,9 @@ async function run(page,base,identity,state,save){
     unresolved.push(f.label);
   }
   const labels=await r.locator('button:visible').allTextContents();
-  if(resumeStep && !['listed','already-listed'].includes(upload))unresolved.push('Tailored resume upload not positively verified');
+  if(resumeStep && upload!=='verified')unresolved.push('Tailored resume upload not positively verified');
+  if(!resumeStep && /\\bSubmit application\\b/i.test(text) && !resumeProofValid())
+   unresolved.push('Final review blocked: tailored resume upload has no verified job-specific record');
   result.steps.push({step:step+1,filled,unresolved,upload,buttons:labels.map(x=>x.trim()).filter(Boolean).slice(-12)});
   // Review opens LinkedIn's final confirmation page, but never submits.
   // Distinguish it from Review and Submit / Submit application.
