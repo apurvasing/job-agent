@@ -71,9 +71,20 @@ async function main() {
       throw new Error('LinkedIn redirected this tab to login. Sign in to LinkedIn in the connected Chrome window, then rerun discovery.');
     }
     console.log('LinkedIn discovery page:', page.url());
+    // Give LinkedIn time to hydrate results, then scroll the results pane to
+    // trigger lazy loading. This is bounded and never clicks Apply.
+    await page.waitForTimeout(2200);
+    const resultsPane = page.locator('.scaffold-layout__list, .jobs-search-results-list, .scaffold-layout__list-container').first();
+    if (await resultsPane.count()) {
+      for (let n = 0; n < 8; n++) {
+        await resultsPane.evaluate(el => { el.scrollTop = el.scrollHeight; });
+        await page.waitForTimeout(650);
+      }
+      await resultsPane.evaluate(el => { el.scrollTop = 0; });
+      await page.waitForTimeout(700);
+    }
     // LinkedIn frequently changes the outer card markup. Wait for results and
     // fall back to the visible job links if the legacy card selectors are absent.
-    await page.waitForTimeout(1800);
     const cardSelector = [
       'li[data-occludable-job-id]',
       '.jobs-search-results__list-item',
@@ -108,6 +119,7 @@ async function main() {
     }
     const count = Math.min(cardCount, MAX_JOBS);
     console.log('Loaded job cards:', cardCount, '| scanning:', count, '| threshold:', MIN_SCORE);
+    if (cardCount <= 1) console.log('WARNING: LinkedIn exposed only one job link after scrolling; check search filters/results before trusting this run.');
 
     const seen = new Set();
     const results = [];
@@ -139,20 +151,34 @@ async function main() {
           root ||= document.querySelector('main') || document.body;
           document.querySelectorAll('[data-jobagent-detail-root]').forEach(e => e.removeAttribute('data-jobagent-detail-root'));
           root.setAttribute('data-jobagent-detail-root', '1');
-          const title = [...root.querySelectorAll('h1,h2')].map(e => (e.innerText || '').trim())
-            .find(x => x.length > 2) || '';
+          const titleSelectors = [
+            '.job-details-jobs-unified-top-card__job-title',
+            '.jobs-unified-top-card__job-title',
+            'h1.t-24',
+            'h1'
+          ];
+          let title = '';
+          for (const selector of titleSelectors) {
+            const candidate = [...root.querySelectorAll(selector)].filter(visible)
+              .map(e => (e.innerText || e.textContent || '').trim())
+              .find(x => x.length > 2 && !/are these results helpful|was this job relevant|give feedback/i.test(x));
+            if (candidate) { title = candidate; break; }
+          }
           const company = [...root.querySelectorAll('a[href*="/company/"]')]
-            .map(e => (e.innerText || '').trim()).find(Boolean) || '';
+            .filter(visible).map(e => (e.innerText || '').trim()).find(Boolean) || '';
           const desc = [...root.querySelectorAll('#job-details,.jobs-description-content__text,[class*="jobs-description"]')]
             .filter(visible).map(e => e.innerText || '').sort((a,b) => b.length-a.length)[0] || '';
           const buttons = [...root.querySelectorAll('button')].filter(visible)
             .map(b => ({ text: (b.innerText || '').trim(), aria: b.getAttribute('aria-label') || '' }));
           return { title, company, description: desc, buttons, text: (root.innerText || '').slice(0, 15000) };
         });
-        const title = clean(detail.title || cardInfo.text.split('\n')[0]);
-        const company = clean(detail.company || cardInfo.text.split('\n')[1]);
-        const description = clean(detail.description || detail.text);
-        if (!title || description.length < 120) {
+        const cardLines = cardInfo.text.split('\n').map(clean).filter(Boolean);
+        const cardTitle = cardLines.find(x => x.length > 3 &&
+          !/^(save|saved|easy apply|promoted|are these results helpful|was this job relevant)$/i.test(x)) || '';
+        const title = clean(detail.title || cardTitle);
+        const company = clean(detail.company || cardLines[1] || '');
+        const description = clean(detail.description);
+        if (!title || /are these results helpful|was this job relevant|give feedback/i.test(title) || description.length < 120) {
           console.log('SKIP — insufficient job details:', id, title || '(unknown)');
           continue;
         }
