@@ -1,0 +1,32 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const worker=fs.readFileSync(path.join(__dirname,'../../v2-easy-apply-worker.js'),'utf8');
+const runner=fs.readFileSync(path.join(__dirname,'../../v2-application-runner.js'),'utf8');
+
+test('V2 worker requires an injected isolated CV provider',()=>{
+ assert.match(worker,/typeof prepareForJob!=='function'/);
+ assert.doesNotMatch(worker,/require\(['"]\.\/generic-cv-prepare['"]\)/);
+});
+
+test('V2 worker navigates only intermediate steps and never clicks final submit',()=>{
+ assert.match(worker,/getByRole\(['"]button['"],\{name:\/\^\(Next\|Continue\|Review\)\$\//);
+ assert.doesNotMatch(worker,/getByRole\(['"]button['"],\{name:.*Submit application.*\}\)\.click/);
+ assert.doesNotMatch(worker,/getByText\(.*Submit application.*\)\.click/);
+});
+
+test('V2 runner checks job ID, title and employer before invoking worker',()=>{
+ const id=runner.indexOf('Active tab does not match queued LinkedIn job ID');
+ const title=runner.indexOf('Live job title mismatch');
+ const company=runner.indexOf('Live employer mismatch');
+ const invoke=runner.indexOf('await run(page');
+ assert.ok(id>=0&&title>id&&company>title&&invoke>company);
+});
+
+test('V2 runner marks manual final review ready but does not mark submitted',()=>{
+ assert.match(runner,/result\.status==='review-needed'/);
+ assert.match(runner,/submitted:false/);
+ assert.doesNotMatch(runner,/updateStatus\([^\n]*['"]SUBMITTED['"]/);
+});
