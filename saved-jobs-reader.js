@@ -9,7 +9,7 @@ async function readSavedJobs(){
       let url;
       try{url=new URL(page.url());}catch{return false;}
       return /(^|\.)linkedin\.com$/i.test(url.hostname) &&
-        (/\/my-items\/saved-jobs/i.test(url.pathname) || /saved jobs/i.test(page.url()));
+        (/\/my-items\/saved-jobs/i.test(url.pathname) || /\/jobs-tracker\/?$/i.test(url.pathname) || /saved jobs/i.test(page.url()));
     });
     if(candidates.length!==1)
       throw new Error(candidates.length===0
