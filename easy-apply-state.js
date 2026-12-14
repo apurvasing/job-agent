@@ -7,7 +7,7 @@ const ROOT = path.join(__dirname, 'application_sessions', 'easy_apply_v2');
 const QUEUE = path.join(ROOT, 'queue.json');
 const STATUSES = new Set(['PENDING','PREPARING','READY_FOR_REVIEW','NEEDS_INPUT','PAUSED','SKIPPED','FAILED','SUBMITTED']);
 const hash = value => crypto.createHash('sha256').update(String(value)).digest('hex');
-const clean = value => String(value || '').replace(/\\s+/g, ' ').trim();
+const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
 function ensureRoot(){ fs.mkdirSync(path.join(ROOT,'jobs'), {recursive:true, mode:0o700}); }
 function readJson(file, fallback){
   try { return JSON.parse(fs.readFileSync(file,'utf8')); }
@@ -16,11 +16,11 @@ function readJson(file, fallback){
 function atomicWrite(file, value){
   ensureRoot();
   const temp = file + '.' + process.pid + '.tmp';
-  fs.writeFileSync(temp, JSON.stringify(value,null,2)+'\\n', {mode:0o600});
+  fs.writeFileSync(temp, JSON.stringify(value,null,2)+'\n', {mode:0o600});
   fs.renameSync(temp,file);
 }
 function jobKey(job){
-  const id = String(job.jobId || '').match(/^\\d{6,20}$/)?.[0];
+  const id = String(job.jobId || '').match(/^\d{6,20}$/)?.[0];
   if(!id) throw new Error('A verified LinkedIn numeric job ID is required.');
   return id;
 }
@@ -44,19 +44,27 @@ function upsertSavedJobs(jobs){
     const record = {
       jobId, title:clean(source.title), company:clean(source.company),
       url:String(source.url), easyApply:source.easyApply === true,
+      expired:source.expired === true, alreadyApplied:source.alreadyApplied === true,
       saved:true, source:'linkedin-saved-jobs',
       fingerprint:hash([jobId,clean(source.title).toLowerCase(),clean(source.company).toLowerCase(),String(source.url)].join('|')),
       firstSeenAt:previous?.firstSeenAt || new Date().toISOString(),
       lastSeenAt:new Date().toISOString(),
       status:previous?.status || 'PENDING',
-      submitted:false
+      submitted:previous?.submitted === true
     };
     if(previous && previous.fingerprint !== record.fingerprint){
       record.status = 'NEEDS_INPUT';
       record.identityChanged = true;
     }
-    if(previous?.status === 'SUBMITTED') record.status = 'SUBMITTED';
-    if((!record.easyApply || record.expired || record.alreadyApplied) && record.status === 'PENDING') {\n      record.status = 'SKIPPED';\n      record.details = record.alreadyApplied ? 'LinkedIn card indicates already applied' :\n        record.expired ? 'LinkedIn card indicates job is unavailable' : 'Not marked Easy Apply';\n    }
+    if(previous?.status === 'SUBMITTED') {
+      record.status = 'SUBMITTED';
+      record.submitted = true;
+    }
+    if((!record.easyApply || record.expired || record.alreadyApplied) && record.status === 'PENDING') {
+      record.status = 'SKIPPED';
+      record.details = record.alreadyApplied ? 'LinkedIn card indicates already applied' :
+        record.expired ? 'LinkedIn card indicates job is unavailable' : 'Not marked Easy Apply';
+    }
     byId.set(jobId,record);
     const jobDir = path.join(ROOT,'jobs',jobId);
     fs.mkdirSync(jobDir,{recursive:true,mode:0o700});
@@ -74,7 +82,6 @@ function updateStatus(jobId,status,details={}){
   job.status=status;
   job.updatedAt=new Date().toISOString();
   job.submitted=status==='SUBMITTED';
-  if(status!=='SUBMITTED') job.submitted=false;
   job.details=details.note ? String(details.note).slice(0,300) : job.details;
   atomicWrite(path.join(ROOT,'jobs',job.jobId,'job.json'),job);
   saveQueue(queue);
