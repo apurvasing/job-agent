@@ -35,10 +35,10 @@ function saveQueue(queue){
   atomicWrite(QUEUE,queue);
   return queue;
 }
-function upsertSavedJobs(jobs){
+function upsertSavedJobs(jobs, options={}){
   const queue = loadQueue();
   const byId = new Map(queue.jobs.map(job => [job.jobId,job]));
-  for(const source of jobs){
+  const seen=new Set();\n  for(const source of jobs){\n    seen.add(jobKey(source));
     const jobId = jobKey(source);
     const previous = byId.get(jobId);
     const record = {
@@ -70,7 +70,7 @@ function upsertSavedJobs(jobs){
     fs.mkdirSync(jobDir,{recursive:true,mode:0o700});
     atomicWrite(path.join(jobDir,'job.json'),record);
   }
-  queue.jobs = [...byId.values()].sort((a,b)=>a.jobId.localeCompare(b.jobId));
+  if(options.complete===true){\n    for(const record of byId.values()){\n      if(!seen.has(record.jobId)&&record.saved===true){\n        record.saved=false;\n        if(record.status==='PENDING'){record.status='SKIPPED';record.details='No longer present in the completed Saved Jobs inventory.';}\n        atomicWrite(path.join(ROOT,'jobs',record.jobId,'job.json'),record);\n      }\n    }\n  }\n  queue.jobs = [...byId.values()].sort((a,b)=>a.jobId.localeCompare(b.jobId));
   return saveQueue(queue);
 }
 function updateStatus(jobId,status,details={}){
