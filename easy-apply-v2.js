@@ -33,7 +33,11 @@ async function main(){
     console.log('Inspection only: no fields filled and no submission controls clicked.');
     return;
   }
-  if(args.has('--run-ready')){\n    const {runReadyApplications}=require('./v2-application-runner');\n    await runReadyApplications({limit:valueAfter('--limit')});\n    return;\n  }\n  if(args.has('--prepare')){
+  if(args.has('--run-ready')){
+    const {runReadyApplications}=require('./v2-application-runner');
+    await runReadyApplications({limit:valueAfter('--limit')});
+    return;
+  }\n  if(args.has('--prepare')){
     const {preparePending}=require('./v2-prepare-runner');
     await preparePending({limit:valueAfter('--limit')});
     return;
