@@ -260,7 +260,42 @@ async function main() {
     const uniqueResultIds = await page.locator('a[href*="/jobs/view/"]').evaluateAll(as =>
       [...new Set(as.map(a => (a.href.split('/jobs/view/')[1] || '').split(/[/?#]/)[0]).filter(Boolean))]);
     console.log('Unique job IDs currently in DOM:', uniqueResultIds.length, JSON.stringify(uniqueResultIds.slice(0, 20)));
-    if (uniqueResultIds.length <= 1) console.log('WARNING: LinkedIn exposed only one unique job after scrolling; link count may include duplicate links for the same result.');
+    if (uniqueResultIds.length <= 1) {
+      // Fail closed: the AI-powered Jobs UI may expose only the selected
+      // detail link while its results list uses a different, currently
+      // unknown DOM structure. Never interpret detail-pane wrappers as cards.
+      const uiDiagnostics = await page.evaluate(() => {
+        const visible = e => !!e.getClientRects().length;
+        const anchors = [...document.querySelectorAll('a')].filter(visible).slice(0, 100).map(a => ({
+          text: (a.innerText || a.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 110),
+          href: a.getAttribute('href') || ''
+        }));
+        const scrollables = [...document.querySelectorAll('body *')].filter(e => {
+          if (!visible(e)) return false;
+          const r = e.getBoundingClientRect();
+          return r.left < innerWidth * 0.58 && r.width > 180 && r.height > 140 &&
+            e.scrollHeight > e.clientHeight + 100;
+        }).map(e => {
+          const r = e.getBoundingClientRect();
+          return {
+            tag: e.tagName, cls: String(e.className || '').slice(0, 140),
+            left: Math.round(r.left), width: Math.round(r.width),
+            height: Math.round(r.height), scrollTop: e.scrollTop,
+            scrollHeight: e.scrollHeight,
+            text: (e.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 700),
+            links: [...e.querySelectorAll('a[href]')].filter(visible).slice(0, 12).map(a => ({
+              text: (a.innerText || a.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 90),
+              href: a.getAttribute('href') || ''
+            }))
+          };
+        }).sort((a,b) => a.left - b.left || b.scrollHeight - a.scrollHeight).slice(0, 12);
+        return { title: document.title, url: location.href,
+          bodyPreview: (document.body?.innerText || '').slice(0, 1200),
+          anchors, leftScrollables: scrollables };
+      });
+      console.log('AI SEARCH RESULTS UI DIAGNOSTICS:', JSON.stringify(uiDiagnostics));
+      throw new Error('Only ' + uniqueResultIds.length + ' unique job-detail link(s) are exposed. Stopping safely rather than treating the selected-job pane as search cards. No jobs were saved.');
+    }
 
     const seen = new Set();
     const results = [];
