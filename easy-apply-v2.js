@@ -1,6 +1,7 @@
 'use strict';
 const {readSavedJobs}=require('./saved-jobs-reader');
 const state=require('./easy-apply-state');
+const {withBatchLock}=require('./v2-batch-lock');
 
 async function main(){
   const args=new Set(process.argv.slice(2));
@@ -16,13 +17,15 @@ async function main(){
     return;
   }
   if(args.has('--scan')){
-    const result=await readSavedJobs();
-    const queue=state.upsertSavedJobs(result.jobs,{complete:result.complete===true});
-    console.log('SAVED JOBS SCAN COMPLETE');
-    console.log(JSON.stringify({page:result.pageUrl,detected:result.jobs.length,
-      easyApply:result.jobs.filter(j=>j.easyApply).length,
-      pending:queue.jobs.filter(j=>j.status==='PENDING').length,workspace:state.ROOT},null,2));
-    console.log('No application forms were opened and no applications were submitted.');
+    await withBatchLock(async()=>{
+      const result=await readSavedJobs();
+      const queue=state.upsertSavedJobs(result.jobs,{complete:result.complete===true});
+      console.log('SAVED JOBS SCAN COMPLETE');
+      console.log(JSON.stringify({page:result.pageUrl,detected:result.jobs.length,complete:result.complete===true,
+        easyApply:result.jobs.filter(j=>j.easyApply).length,
+        pending:queue.jobs.filter(j=>j.status==='PENDING').length,workspace:state.ROOT},null,2));
+      console.log('No application forms were opened and no applications were submitted.');
+    });
     return;
   }
   if(args.has('--inspect-form')){
@@ -34,24 +37,30 @@ async function main(){
     return;
   }
   if(args.has('--batch')){
-    const scan=await readSavedJobs();
-    const inventory=state.upsertSavedJobs(scan.jobs,{complete:scan.complete===true});
-    console.log('Saved Jobs inventory refreshed:',scan.jobs.length,'jobs; complete scan:',scan.complete===true,'; queue total:',inventory.jobs.length);
-    const {preparePending}=require('./v2-prepare-runner');
-    const {runReadyApplications}=require('./v2-application-runner');
-    await preparePending({limit:valueAfter('--limit')});
-    await runReadyApplications({limit:valueAfter('--limit')});
-    console.log('Batch complete. Review each READY_FOR_REVIEW job and submit manually in LinkedIn.');
+    await withBatchLock(async()=>{
+      const scan=await readSavedJobs();
+      const inventory=state.upsertSavedJobs(scan.jobs,{complete:scan.complete===true});
+      console.log('Saved Jobs inventory refreshed:',scan.jobs.length,'jobs; complete scan:',scan.complete===true,'; queue total:',inventory.jobs.length);
+      const {preparePending}=require('./v2-prepare-runner');
+      const {runReadyApplications}=require('./v2-application-runner');
+      await preparePending({limit:valueAfter('--limit')});
+      await runReadyApplications({limit:valueAfter('--limit')});
+      console.log('Batch complete. Review each READY_FOR_REVIEW job and submit manually in LinkedIn.');
+    });
     return;
   }
   if(args.has('--run-ready')){
-    const {runReadyApplications}=require('./v2-application-runner');
-    await runReadyApplications({limit:valueAfter('--limit')});
+    await withBatchLock(async()=>{
+      const {runReadyApplications}=require('./v2-application-runner');
+      await runReadyApplications({limit:valueAfter('--limit')});
+    });
     return;
   }
   if(args.has('--prepare')){
-    const {preparePending}=require('./v2-prepare-runner');
-    await preparePending({limit:valueAfter('--limit')});
+    await withBatchLock(async()=>{
+      const {preparePending}=require('./v2-prepare-runner');
+      await preparePending({limit:valueAfter('--limit')});
+    });
     return;
   }
   console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --prepare --limit N | --run-ready --limit N | --batch | --inspect-form <jobId>');
