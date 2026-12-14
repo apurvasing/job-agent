@@ -33,12 +33,12 @@ async function main(){
     console.log('Inspection only: no fields filled and no submission controls clicked.');
     return;
   }
-  if(args.has('--prepare')){
+  if(args.has('--run-ready')){\n    const {runReadyApplications}=require('./v2-application-runner');\n    await runReadyApplications({limit:valueAfter('--limit')});\n    return;\n  }\n  if(args.has('--prepare')){
     const {preparePending}=require('./v2-prepare-runner');
     await preparePending({limit:valueAfter('--limit')});
     return;
   }
-  console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --prepare --limit 1 | --inspect-form <jobId>');
-  console.log('Preparation captures a JD and creates an isolated audited CV; it does not open application forms.');
+  console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --prepare --limit 1 | --run-ready --limit 1 | --inspect-form <jobId>');
+  console.log('Preparation captures a JD and creates an isolated audited CV. --run-ready fills verified fields, uploads the tailored CV, and stops at final review; it never submits.');
 }
 main().catch(error=>{console.error('EASY APPLY V2 ERROR:',error.message);process.exitCode=1;});
