@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const ROOT = path.join(__dirname, 'application_sessions', 'easy_apply_v2');
+const ROOT = process.env.JOB_AGENT_V2_ROOT || path.join(__dirname, 'application_sessions', 'easy_apply_v2');
 const QUEUE = path.join(ROOT, 'queue.json');
 const STATUSES = new Set(['PENDING','PREPARING','READY_FOR_REVIEW','NEEDS_INPUT','PAUSED','SKIPPED','FAILED','SUBMITTED']);
 const hash = value => crypto.createHash('sha256').update(String(value)).digest('hex');
@@ -43,12 +43,16 @@ function upsertSavedJobs(jobs, options={}){
     seen.add(jobKey(source));
     const jobId = jobKey(source);
     const previous = byId.get(jobId);
+    const fingerprint = hash([jobId,clean(source.title).toLowerCase(),clean(source.company).toLowerCase(),String(source.url)].join('|'));
+    const sameIdentity = !!previous && previous.fingerprint === fingerprint;
+    // Keep job-specific capture/CV/checkpoint metadata only when the LinkedIn
+    // identity is unchanged. A changed title/company/URL must not reuse stale JD data.
     const record = {
+      ...(sameIdentity ? previous : {}),
       jobId, title:clean(source.title), company:clean(source.company),
       url:String(source.url), easyApply:source.easyApply === true,
       expired:source.expired === true, alreadyApplied:source.alreadyApplied === true,
-      saved:true, source:'linkedin-saved-jobs',
-      fingerprint:hash([jobId,clean(source.title).toLowerCase(),clean(source.company).toLowerCase(),String(source.url)].join('|')),
+      saved:true, source:'linkedin-saved-jobs', fingerprint,
       firstSeenAt:previous?.firstSeenAt || new Date().toISOString(),
       lastSeenAt:new Date().toISOString(),
       status:previous?.status || 'PENDING',
@@ -58,7 +62,7 @@ function upsertSavedJobs(jobs, options={}){
       record.status='PENDING';
       delete record.details;
     }
-    if(previous && previous.fingerprint !== record.fingerprint){
+    if(previous && !sameIdentity){
       record.status = 'NEEDS_INPUT';
       record.identityChanged = true;
     }
