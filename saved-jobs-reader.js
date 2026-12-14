@@ -34,10 +34,10 @@ async function readSavedJobs(){
         const companyLink=[...card.querySelectorAll('a')].find(a=>a!==anchor && !a.href.includes('/jobs/view/'));
         const company=tidy(companyLink?.innerText) ||
           (text.replace(title,'').split(' · ')[0] || '').slice(0,120);
-        const easyApply=/\\beasy apply\\b/i.test(text);
+        const easyApply=/\\beasy apply\\b/i.test(text);\n        const expired=/no longer accepting applications|job is no longer available|position has been filled/i.test(text);\n        const alreadyApplied=/\\b(applied|application submitted)\\b/i.test(text);
         if(!found.has(match[1]) || text.length>(found.get(match[1])._textLength||0)){
           found.set(match[1],{jobId:match[1],title:title.slice(0,180),company:company.slice(0,140),
-            url:'https://www.linkedin.com/jobs/view/'+match[1]+'/',easyApply,
+            url:'https://www.linkedin.com/jobs/view/'+match[1]+'/',easyApply,expired,alreadyApplied,
             _textLength:text.length});
         }
       }
