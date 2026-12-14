@@ -1,0 +1,42 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const cp = require('node:child_process');
+const PRIVATE_FILES = ['master_cv.txt','profile.json'];
+const PIPELINE = ['tailor-cv.js','audit-cv.js','validate-cv.js','generate-cv.js'];
+const safe = value => String(value||'').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_+|_+$/g,'');
+
+function prepareIsolatedCV(repoRoot, job) {
+  const missing = PRIVATE_FILES.filter(name=>!fs.existsSync(path.join(repoRoot,name)));
+  if(missing.length) throw new Error('Missing local private file(s): '+missing.join(', ')+'. Do not commit these files.');
+  if(!process.env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not available in this terminal. Load the existing local API configuration.');
+  if(!job || !/^\d{6,20}$/.test(String(job.jobId||'')) || !job.title || !job.company ||
+    !job.jobDescription || job.jobDescription.length<250) throw new Error('Verified job identity and full JD required.');
+  const work=path.join(repoRoot,'application_sessions','easy_apply_v2','jobs',String(job.jobId),'cv');
+  fs.mkdirSync(work,{recursive:true,mode:0o700});
+  const manifestPath=path.join(work,'current_job.json');
+  let previous=null;
+  if(fs.existsSync(manifestPath)) { try { previous=JSON.parse(fs.readFileSync(manifestPath,'utf8')); } catch {} }
+  const same=previous && previous.jobId===String(job.jobId) && previous.title===job.title &&
+    previous.company===job.company && previous.description===job.jobDescription;
+  for(const name of [...PRIVATE_FILES,...PIPELINE]) fs.copyFileSync(path.join(repoRoot,name),path.join(work,name));
+  if(!same) fs.writeFileSync(manifestPath,JSON.stringify({jobId:String(job.jobId),company:job.company,
+    title:job.title,description:job.jobDescription,sourceUrl:job.sourceUrl,capturedAt:job.capturedAt,submitted:false},null,2)+'\n',{mode:0o600});
+  const cvFile=path.join(work,'tailored_cv.json'), auditFile=path.join(work,'cv_audit.json');
+  const pdf=path.join(work,'CV',safe(job.company),safe(job.title),'Apurva_Singh_CV.pdf');
+  if(same && [cvFile,auditFile,pdf].every(f=>fs.existsSync(f))) {
+    const audit=JSON.parse(fs.readFileSync(auditFile,'utf8'));
+    if(audit.status==='PASS' && !(audit.unsupportedClaims||[]).length) return {work,pdf,reused:true};
+  }
+  const env={...process.env,NODE_PATH:path.join(repoRoot,'node_modules')};
+  for(const script of PIPELINE) {
+    const result=cp.spawnSync(process.execPath,[script],{cwd:work,env,encoding:'utf8',
+      timeout:240000,maxBuffer:8*1024*1024});
+    if(result.status!==0) throw new Error(script+' failed: '+String(result.stderr||result.stdout||'unknown').slice(-1600));
+  }
+  const audit=JSON.parse(fs.readFileSync(auditFile,'utf8'));
+  if(audit.status!=='PASS'||(audit.unsupportedClaims||[]).length) throw new Error('Factual CV audit did not pass.');
+  if(!fs.existsSync(pdf)) throw new Error('Expected tailored PDF was not generated: '+pdf);
+  return {work,pdf,reused:false};
+}
+module.exports={prepareIsolatedCV};
