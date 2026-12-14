@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const cp = require('node:child_process');
+const { inspectPdf } = require('./v2-pdf-quality');
 const PRIVATE_FILES = ['master_cv.txt','profile.json'];
 const PIPELINE = ['tailor-cv.js','audit-cv.js','validate-cv.js','generate-cv.js'];
 const safe = value => String(value||'').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_+|_+$/g,'');
@@ -26,7 +27,7 @@ function prepareIsolatedCV(repoRoot, job) {
   const pdf=path.join(work,'CV',safe(job.company),safe(job.title),'Apurva_Singh_CV.pdf');
   if(same && [cvFile,auditFile,pdf].every(f=>fs.existsSync(f))) {
     const audit=JSON.parse(fs.readFileSync(auditFile,'utf8'));
-    if(audit.status==='PASS' && !(audit.unsupportedClaims||[]).length) return {work,pdf,reused:true};
+    if(audit.status==='PASS' && !(audit.unsupportedClaims||[]).length) return {work,pdf,reused:true,pdfQA:inspectPdf(pdf)};
   }
   const env={...process.env,NODE_PATH:path.join(repoRoot,'node_modules')};
   for(const script of PIPELINE) {
@@ -37,6 +38,7 @@ function prepareIsolatedCV(repoRoot, job) {
   const audit=JSON.parse(fs.readFileSync(auditFile,'utf8'));
   if(audit.status!=='PASS'||(audit.unsupportedClaims||[]).length) throw new Error('Factual CV audit did not pass.');
   if(!fs.existsSync(pdf)) throw new Error('Expected tailored PDF was not generated: '+pdf);
-  return {work,pdf,reused:false};
+  const pdfQA=inspectPdf(pdf);
+  return {work,pdf,reused:false,pdfQA};
 }
 module.exports={prepareIsolatedCV};
