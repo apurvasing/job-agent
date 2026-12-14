@@ -37,7 +37,8 @@ async function main(){
     const {runReadyApplications}=require('./v2-application-runner');
     await runReadyApplications({limit:valueAfter('--limit')});
     return;
-  }\n  if(args.has('--prepare')){
+  }
+  if(args.has('--prepare')){
     const {preparePending}=require('./v2-prepare-runner');
     await preparePending({limit:valueAfter('--limit')});
     return;
