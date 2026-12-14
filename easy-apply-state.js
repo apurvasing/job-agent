@@ -54,7 +54,7 @@ function upsertSavedJobs(jobs, options={}){
       status:previous?.status || 'PENDING',
       submitted:previous?.submitted === true
     };
-    if(previous && previous.fingerprint !== record.fingerprint){
+    if(previous?.saved===false && previous.status==='SKIPPED' && /no longer present in the completed Saved Jobs inventory/i.test(previous.details||'')) {\n      record.status='PENDING';\n      delete record.details;\n    }\n    if(previous && previous.fingerprint !== record.fingerprint){
       record.status = 'NEEDS_INPUT';
       record.identityChanged = true;
     }
