@@ -36,3 +36,7 @@ test('V2 worker persists per-step checkpoints without a submitted flag',()=>{
  assert.match(worker,/resumePdfSize:expectedResumeSize/);
  assert.match(worker,/submitted:false/);
 });
+
+test('V2 worker can resume an existing LinkedIn application',()=>{
+ assert.match(worker,/Continue application\|Resume application/);
+});
