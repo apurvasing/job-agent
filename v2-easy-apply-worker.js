@@ -374,6 +374,9 @@ async function run(page,base,identity,state,save,prepareForJob){
   if(!resumeStep && /\\bSubmit application\\b/i.test(text) && !resumeProofValid())
    unresolved.push('Final review blocked: tailored resume upload has no verified job-specific record');
   result.steps.push({step:step+1,filled,unresolved,upload,buttons:labels.map(x=>x.trim()).filter(Boolean).slice(-12)});
+  state.applicationCheckpoint={jobId:identity.marker,step:step+1,stepSignature:await stepSignature(page),resumePdf:prepared.pdf,
+   resumePdfSize:expectedResumeSize,updatedAt:new Date().toISOString(),submitted:false};
+  save();
   // Review opens LinkedIn's final confirmation page, but never submits.
   // Distinguish it from Review and Submit / Submit application.
   const safe=labels.filter(x=>/^(Next|Continue|Review)$/i.test(x.trim()));
