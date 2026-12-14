@@ -30,3 +30,9 @@ test('V2 runner marks manual final review ready but does not mark submitted',()=
  assert.match(runner,/submitted:false/);
  assert.doesNotMatch(runner,/updateStatus\([^\n]*['"]SUBMITTED['"]/);
 });
+
+test('V2 worker persists per-step checkpoints without a submitted flag',()=>{
+ assert.match(worker,/state\.applicationCheckpoint=\{jobId:identity\.marker,step:step\+1/);
+ assert.match(worker,/resumePdfSize:expectedResumeSize/);
+ assert.match(worker,/submitted:false/);
+});
