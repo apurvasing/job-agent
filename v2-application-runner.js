@@ -58,7 +58,9 @@ async function runReadyApplications(options={}){
     const result=await run(page,__dirname,identity,liveState,save,provider);
     const note=result.reason||result.status;
     if(result.status==='review-needed'){
-     liveState.applicationCheckpoint={...(liveState.applicationCheckpoint||{}),jobId:job.jobId,finalReviewReached:true,submitted:false,updatedAt:new Date().toISOString()};\n     save();\n     state.updateStatus(job.jobId,'READY_FOR_REVIEW',{note:'LinkedIn final review reached. User must inspect and submit manually.'});
+     liveState.applicationCheckpoint={...(liveState.applicationCheckpoint||{}),jobId:job.jobId,finalReviewReached:true,submitted:false,updatedAt:new Date().toISOString()};
+     save();
+     state.updateStatus(job.jobId,'READY_FOR_REVIEW',{note:'LinkedIn final review reached. User must inspect and submit manually.'});
     }else{
      state.updateStatus(job.jobId,'NEEDS_INPUT',{note:String(note).slice(0,260)});
     }
