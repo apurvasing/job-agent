@@ -1,0 +1,21 @@
+name: Easy Apply V2 Checks
+on:
+  push:
+    branches: [feature/easy-apply-manager-v2]
+  pull_request:
+    branches: [feature/easy-apply-manager-v2]
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax check V2 JavaScript
+        run: |
+          for file in easy-apply-state.js easy-apply-v2.js saved-jobs-reader.js v2-job-capture.js v2-cv-preparer.js v2-prepare-runner.js v2-pdf-quality.js v2-form-inspector.js; do
+            node --check "$file"
+          done
+      - name: Run V2 tests
+        run: npm run test:v2
