@@ -84,7 +84,8 @@ function upsertSavedJobs(jobs, options={}){
         atomicWrite(path.join(ROOT,'jobs',record.jobId,'job.json'),record);
       }
     }
-  }\n  queue.jobs = [...byId.values()].sort((a,b)=>a.jobId.localeCompare(b.jobId));
+  }
+  queue.jobs = [...byId.values()].sort((a,b)=>a.jobId.localeCompare(b.jobId));
   return saveQueue(queue);
 }
 function updateStatus(jobId,status,details={}){
