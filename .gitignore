@@ -18,3 +18,12 @@ node_modules/
 
 kula-answers.json
 kula-details.json
+
+# Local candidate data and credentials
+master_cv.txt
+profile.json
+.env
+.env.*
+
+# V2 generated session data and tailored CVs
+application_sessions/easy_apply_v2/
