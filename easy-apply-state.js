@@ -77,6 +77,8 @@ function updateStatus(jobId,status,details={}){
   if(!STATUSES.has(status)) throw new Error('Unsupported V2 status: '+status);
   const queue=loadQueue(), job=queue.jobs.find(item=>item.jobId===String(jobId));
   if(!job) throw new Error('Job is not present in the V2 queue.');
+  if(job.submitted === true && status !== 'SUBMITTED')
+    throw new Error('A submitted application is immutable in V2.');
   if(status==='SUBMITTED' && details.userConfirmed !== true)
     throw new Error('SUBMITTED can only be recorded after explicit user confirmation.');
   job.status=status;
