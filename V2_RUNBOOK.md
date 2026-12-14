@@ -12,9 +12,9 @@
 
     npm run easy-apply:v2 -- --scan
     npm run easy-apply:v2 -- --status
-    npm run easy-apply:v2 -- --prepare --limit 1\n    npm run easy-apply:v2 -- --run-ready --limit 1
+    npm run easy-apply:v2 -- --batch\n\nTo prepare and run a single job for a controlled test, use `--prepare --limit 1` followed by `--run-ready --limit 1`.\n    npm run easy-apply:v2 -- --run-ready --limit 1
 
-`--run-ready` is the first V2 worker integration. It opens each READY_FOR_REVIEW job, verifies the live job identity, fills only verified profile/compensation facts, uploads the job-specific two-page CV with positive file/UI checks, and advances only intermediate Next/Continue/Review steps. It pauses for unknown mandatory fields and stops at the final review screen. Default concurrency is one. Do not use it until `--scan` and `--prepare` have been locally validated. It has not yet passed a live end-to-end acceptance run.\n\nTo inspect one application form without filling it:
+`--run-ready` is the first V2 worker integration. It opens each READY_FOR_REVIEW job, verifies the live job identity, fills only verified profile/compensation facts, uploads the job-specific two-page CV with positive file/UI checks, and advances only intermediate Next/Continue/Review steps. It pauses for unknown mandatory fields and stops at the final review screen. The batch command processes the pending queue sequentially (one worker at a time); final-review handoffs are checkpointed and excluded from repeat batch runs. Do not use it until `--scan` and `--prepare` have been locally validated. It has not yet passed a live end-to-end acceptance run.\n\nTo inspect one application form without filling it:
 
     npm run easy-apply:v2 -- --inspect-form 4461328533
 
