@@ -16,7 +16,7 @@ function atomic(file,value){
 async function runReadyApplications(options={}){
  const limit=Math.max(1,Math.min(1000,Number(options.limit)||1000));
  const ready=state.summary().jobs.filter(j=>{
-  if(j.status!=='READY_FOR_REVIEW'||!j.easyApply||j.expired||j.alreadyApplied)return false;
+  if(j.status!=='READY_FOR_REVIEW'||j.saved!==true||!j.easyApply||j.expired||j.alreadyApplied)return false;
   const checkpoint=path.join(state.ROOT,'jobs',j.jobId,'worker-state.json');
   try{return JSON.parse(fs.readFileSync(checkpoint,'utf8')).applicationCheckpoint?.finalReviewReached!==true;}
   catch{return true;}
