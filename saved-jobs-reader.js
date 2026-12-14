@@ -8,8 +8,8 @@ async function readSavedJobs(){
     const pages=browser.contexts().flatMap(context=>context.pages()).filter(page=>!page.isClosed());
     const candidates=pages.filter(page=>{
       let url; try{url=new URL(page.url());}catch{return false;}
-      return /(^|\\.)linkedin\\.com$/i.test(url.hostname) &&
-        (/\\/my-items\\/saved-jobs/i.test(url.pathname) || /\\/jobs-tracker\\/?$/i.test(url.pathname) || /saved jobs/i.test(page.url()));
+      return /(^|\.)linkedin\.com$/i.test(url.hostname) &&
+        (/\/my-items\/saved-jobs/i.test(url.pathname) || /\/jobs-tracker\/?$/i.test(url.pathname) || /saved jobs/i.test(page.url()));
     });
     if(candidates.length!==1) throw new Error(candidates.length===0
       ? 'Open LinkedIn Saved Jobs in the Chrome window connected to CDP 9222.'
@@ -17,12 +17,12 @@ async function readSavedJobs(){
     const page=candidates[0];
     const result=await page.evaluate(async()=>{
       const visible=e=>!!e.getClientRects().length && getComputedStyle(e).visibility!=='hidden';
-      const tidy=s=>String(s||'').replace(/\\s+/g,' ').trim();
+      const tidy=s=>String(s||'').replace(/\s+/g,' ').trim();
       const found=new Map();
       const collect=()=>{
         const anchors=[...document.querySelectorAll('a[href*="/jobs/view/"]')].filter(visible);
         for(const anchor of anchors){
-          const match=anchor.href.match(/\\/jobs\\/view\\/(\\d{6,20})/);
+          const match=anchor.href.match(/\/jobs\/view\/(\d{6,20})/);
           if(!match)continue;
           let card=anchor;
           for(let i=0;i<7&&card.parentElement;i++){
@@ -36,9 +36,9 @@ async function readSavedJobs(){
           const company=tidy(companyLink?.innerText)||(text.replace(title,'').split(' · ')[0]||'').slice(0,120);
           const record={jobId:match[1],title:title.slice(0,180),company:company.slice(0,140),
             url:'https://www.linkedin.com/jobs/view/'+match[1]+'/',
-            easyApply:/\\beasy apply\\b/i.test(text),
+            easyApply:/\beasy apply\b/i.test(text),
             expired:/no longer accepting applications|job is no longer available|position has been filled/i.test(text),
-            alreadyApplied:/\\b(applied|application submitted)\\b/i.test(text),_length:text.length};
+            alreadyApplied:/\b(applied|application submitted)\b/i.test(text),_length:text.length};
           if(!found.has(match[1])||record._length>found.get(match[1])._length)found.set(match[1],record);
         }
         return anchors.length;
