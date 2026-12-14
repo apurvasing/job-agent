@@ -43,7 +43,7 @@ async function readSavedJobs(){
         }
         return anchors.length;
       };
-      let visibleLinks=collect(),stable=0,last=found.size,steps=0;
+      let visibleLinks=collect(),stable=0,last=found.size,steps=0,reachedEnd=false;
       const scrollables=[...document.querySelectorAll('body *')].filter(e=>{
         if(!visible(e))return false;
         const s=getComputedStyle(e);
@@ -61,11 +61,11 @@ async function readSavedJobs(){
         const atBottom=scroller===document.scrollingElement||scroller===document.body
           ? window.scrollY+window.innerHeight>=document.documentElement.scrollHeight-8
           : scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-8;
-        if(atBottom&&stable>=2)break;
+        if(atBottom&&stable>=2){reachedEnd=true;break;}
       }
       return {jobs:[...found.values()].map(({_length,...job})=>job),
         pageTitle:document.title,pageUrl:location.href,visibleJobLinks:visibleLinks,
-        scrollSteps:steps,scrollContainer:scroller===document.scrollingElement?'document':scroller.tagName.toLowerCase()};
+        scrollSteps:steps,complete:reachedEnd,scrollContainer:scroller===document.scrollingElement?'document':scroller.tagName.toLowerCase()};
     });
     if(!result.jobs.length)throw new Error('No saved job cards were detected. No queue changes were made; LinkedIn layout may have changed.');
     return result;
