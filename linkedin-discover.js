@@ -123,15 +123,20 @@ async function main() {
       throw new Error('LinkedIn redirected this tab to login. Sign in to LinkedIn in the connected Chrome window, then rerun discovery.');
     }
     console.log('LinkedIn discovery page:', page.url());
-    if (/\/jobs\/(view|search-results|jobs-tracker)(?:\/|\?|$)/i.test(page.url()) &&
-        !/\/jobs\/search\/(?:\?|$)/i.test(page.url())) {
+    // LinkedIn's newer AI-powered Jobs UI can legitimately use
+    // /jobs/search-results/?currentJobId=... while still showing the search
+    // results list (for example, "99+ results" plus filters). Do not treat
+    // that route alone as a selected-job page. Only stop on actual detail or
+    // tracker routes; the DOM/card diagnostics below decide whether results
+    // are discoverable and prevent saving from an unverified single link.
+    if (/\/jobs\/(view|jobs-tracker)(?:\/|\?|$)/i.test(page.url())) {
       const routeState = await page.evaluate(() => ({
         url: location.href,
         title: document.title,
         visibleJobLinks: [...document.querySelectorAll('a[href*="/jobs/view/"]')].filter(a => a.getClientRects().length).length,
-        bodyPreview: (document.body?.innerText || '').slice(0, 500)
+        bodyPreview: (document.body?.innerText || '').slice(0, 700)
       }));
-      throw new Error('LinkedIn redirected the fresh search tab to a selected-job/tracker page instead of search results. No jobs were scanned or saved. Route diagnostic: ' + JSON.stringify(routeState));
+      throw new Error('LinkedIn opened a job-detail or tracker route instead of a searchable results page. No jobs were scanned or saved. Route diagnostic: ' + JSON.stringify(routeState));
     }
     await dismissVerificationDialog(page);
     // Dismiss blocking overlays before touching the results list.
