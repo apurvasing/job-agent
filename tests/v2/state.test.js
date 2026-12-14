@@ -25,3 +25,9 @@ test('submitted application records cannot be changed to another status',()=>{
  const source=fs.readFileSync(path.join(__dirname,'../../easy-apply-state.js'),'utf8');
  assert.match(source,/job.submitted === true && status !== 'SUBMITTED'/);
 });
+
+test('unsaved jobs are retired only after a complete inventory scan',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../../easy-apply-state.js'),'utf8');
+ assert.match(source,/options\.complete===true/);
+ assert.match(source,/record\.saved=false/);
+});
