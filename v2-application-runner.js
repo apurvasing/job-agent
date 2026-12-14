@@ -15,7 +15,12 @@ function atomic(file,value){
 }
 async function runReadyApplications(options={}){
  const limit=Math.max(1,Math.min(1000,Number(options.limit)||1000));
- const ready=state.summary().jobs.filter(j=>j.status==='READY_FOR_REVIEW'&&j.easyApply&&!j.expired&&!j.alreadyApplied).slice(0,limit);
+ const ready=state.summary().jobs.filter(j=>{
+  if(j.status!=='READY_FOR_REVIEW'||!j.easyApply||j.expired||j.alreadyApplied)return false;
+  const checkpoint=path.join(state.ROOT,'jobs',j.jobId,'worker-state.json');
+  try{return JSON.parse(fs.readFileSync(checkpoint,'utf8')).applicationCheckpoint?.finalReviewReached!==true;}
+  catch{return true;}
+ }).slice(0,limit);
  if(!ready.length){console.log('No READY_FOR_REVIEW jobs. Run --prepare first.');return;}
  const browser=await chromium.connectOverCDP(CDP);
  try{
@@ -53,7 +58,7 @@ async function runReadyApplications(options={}){
     const result=await run(page,__dirname,identity,liveState,save,provider);
     const note=result.reason||result.status;
     if(result.status==='review-needed'){
-     state.updateStatus(job.jobId,'READY_FOR_REVIEW',{note:'LinkedIn final review reached. User must inspect and submit manually.'});
+     liveState.applicationCheckpoint={...(liveState.applicationCheckpoint||{}),jobId:job.jobId,finalReviewReached:true,submitted:false,updatedAt:new Date().toISOString()};\n     save();\n     state.updateStatus(job.jobId,'READY_FOR_REVIEW',{note:'LinkedIn final review reached. User must inspect and submit manually.'});
     }else{
      state.updateStatus(job.jobId,'NEEDS_INPUT',{note:String(note).slice(0,260)});
     }
