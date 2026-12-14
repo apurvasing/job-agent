@@ -33,6 +33,14 @@ async function main(){
     console.log('Inspection only: no fields filled and no submission controls clicked.');
     return;
   }
+  if(args.has('--batch')){
+    const {preparePending}=require('./v2-prepare-runner');
+    const {runReadyApplications}=require('./v2-application-runner');
+    await preparePending({limit:valueAfter('--limit')});
+    await runReadyApplications({limit:valueAfter('--limit')});
+    console.log('Batch complete. Review each READY_FOR_REVIEW job and submit manually in LinkedIn.');
+    return;
+  }
   if(args.has('--run-ready')){
     const {runReadyApplications}=require('./v2-application-runner');
     await runReadyApplications({limit:valueAfter('--limit')});
@@ -43,7 +51,7 @@ async function main(){
     await preparePending({limit:valueAfter('--limit')});
     return;
   }
-  console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --prepare --limit 1 | --run-ready --limit 1 | --inspect-form <jobId>');
-  console.log('Preparation captures a JD and creates an isolated audited CV. --run-ready fills verified fields, uploads the tailored CV, and stops at final review; it never submits.');
+  console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --prepare --limit N | --run-ready --limit N | --batch | --inspect-form <jobId>');
+  console.log('--batch prepares and processes pending saved Easy Apply jobs sequentially (one worker at a time). It fills only verified fields, uploads the tailored CV and stops at final review; it never submits.');
 }
 main().catch(error=>{console.error('EASY APPLY V2 ERROR:',error.message);process.exitCode=1;});
