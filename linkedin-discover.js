@@ -152,7 +152,7 @@ async function main() {
       const state = await page.evaluate(() => {
         const getId = e => {
           const key = e.getAttribute('componentkey') || '';
-          return (key.match(/job-card-component-ref-(\\d+)/) || [])[1] || '';
+          return (key.match(/job-card-component-ref-(\d+)/) || [])[1] || '';
         };
         const cards = [...document.querySelectorAll('[role="button"][componentkey^="job-card-component-ref-"]')]
           .filter(e => e.getClientRects().length);
@@ -190,7 +190,7 @@ async function main() {
       await page.waitForTimeout(1000);
       const current = await page.evaluate(() => [...document.querySelectorAll('[role="button"][componentkey^="job-card-component-ref-"]')]
         .filter(e => e.getClientRects().length)
-        .map(e => (e.getAttribute('componentkey').match(/job-card-component-ref-(\\d+)/) || [])[1]).filter(Boolean));
+        .map(e => (e.getAttribute('componentkey').match(/job-card-component-ref-(\d+)/) || [])[1]).filter(Boolean));
       for (const id of current) observedJobIds.add(id);
       if (observedJobIds.size === beforeSize) stagnantRounds++;
       else stagnantRounds = 0;
@@ -265,8 +265,12 @@ async function main() {
         paneText:(root.innerText||'').slice(0,1800), counts, samples};
     });
     console.log('LEFT RESULTS DOM DIAGNOSTICS:', JSON.stringify(paneDiagnostics));
-    const uniqueResultIds = await page.locator('a[href*="/jobs/view/"]').evaluateAll(as =>
-      [...new Set(as.map(a => (a.href.split('/jobs/view/')[1] || '').split(/[/?#]/)[0]).filter(Boolean))]);
+    const uniqueResultIds = await page.locator('[role="button"][componentkey^="job-card-component-ref-"], a[href*="/jobs/view/"]').evaluateAll(els =>
+      [...new Set(els.map(el => {
+        const key = el.getAttribute('componentkey') || '';
+        return (key.match(/job-card-component-ref-(\d+)/) || [])[1] ||
+          ((el.href || '').match(/jobs\/view\/(\d+)/) || [])[1] || '';
+      }).filter(Boolean))]);
     console.log('Unique job IDs currently in DOM:', uniqueResultIds.length, JSON.stringify(uniqueResultIds.slice(0, 20)));
     if (uniqueResultIds.length <= 1) {
       // Fail closed: the AI-powered Jobs UI may expose only the selected
@@ -329,7 +333,7 @@ async function main() {
         const cardInfo = await card.evaluate(el => {
           const a = el.querySelector('a[href*="/jobs/view/"]');
           const componentKey = el.getAttribute('componentkey') || '';
-          const componentId = (componentKey.match(/job-card-component-ref-(\\d+)/) || [])[1] || '';
+          const componentId = (componentKey.match(/job-card-component-ref-(\d+)/) || [])[1] || '';
           return {
             href: a?.href || '',
             text: (el.innerText || '').slice(0, 900),
@@ -340,7 +344,7 @@ async function main() {
         if (!id) continue;
         // Click the actual job-title link rather than the card wrapper:
         // the wrapper can contain company verification badges that open dialogs.
-        if (/\\bApplied\\b/i.test(cardInfo.text)) {
+        if (/\bApplied\b/i.test(cardInfo.text)) {
           console.log('SKIP — already applied:', id, clean(cardInfo.text).slice(0, 120));
           continue;
         }
@@ -361,7 +365,9 @@ async function main() {
             const el = [...document.querySelectorAll(s)].find(visible);
             if (el && (el.innerText || '').length > 150) { root = el; break; }
           }
-          root ||= document.querySelector('main') || document.body;
+          if (!root) return { title: '', company: '', description: '', buttons: [], text: '',
+            rootTag: '', rootClass: '', descCandidateCount: 0, rootFound: false,
+            appliedStatus: false };
           document.querySelectorAll('[data-jobagent-detail-root]').forEach(e => e.removeAttribute('data-jobagent-detail-root'));
           root.setAttribute('data-jobagent-detail-root', '1');
           const titleSelectors = [
@@ -385,11 +391,27 @@ async function main() {
           const desc = descCandidates[0] || '';
           const buttons = [...root.querySelectorAll('button')].filter(visible)
             .map(b => ({ text: (b.innerText || '').trim(), aria: b.getAttribute('aria-label') || '' }));
-          return { title, company, description: desc, buttons,
+          const statusElements = [...root.querySelectorAll(
+            '[data-test-job-state], [class*="application-status" i], [aria-label*="Applied" i], button'
+          )].filter(visible);
+          const appliedStatus = statusElements.some(e => {
+            const label = (e.getAttribute('aria-label') || e.getAttribute('title') || e.innerText || e.textContent || '')
+              .replace(/\s+/g, ' ').trim();
+            return /^(applied|application submitted)$/i.test(label);
+          });
+          return { title, company, description: desc, buttons, rootFound: true, appliedStatus,
             text: (root.innerText || '').slice(0, 15000),
             rootTag: root.tagName, rootClass: String(root.className || '').slice(0, 180),
             descCandidateCount: descCandidates.length };
         });
+        if (!detail.rootFound) {
+          console.log('SKIP — selected job details panel not found:', id);
+          continue;
+        }
+        if (detail.appliedStatus) {
+          console.log('SKIP — LinkedIn marks this job as applied:', id);
+          continue;
+        }
         const cardLines = cardInfo.text.split('\n').map(clean).filter(Boolean);
         const cardTitle = cardLines.find(x => x.length > 3 &&
           !/^(save|saved|easy apply|promoted|are these results helpful|was this job relevant)$/i.test(x)) || '';
