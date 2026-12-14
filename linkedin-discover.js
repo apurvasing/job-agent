@@ -150,17 +150,23 @@ async function main() {
     let resultsPaneFound = false;
     for (let n = 0; n < scrollRounds; n++) {
       const state = await page.evaluate(() => {
-        const getId = a => (a.href.split('/jobs/view/')[1] || '').split(/[/?#]/)[0];
+        const getId = e => {
+          const key = e.getAttribute('componentkey') || '';
+          return (key.match(/job-card-component-ref-(\\d+)/) || [])[1] || '';
+        };
+        const cards = [...document.querySelectorAll('[role="button"][componentkey^="job-card-component-ref-"]')]
+          .filter(e => e.getClientRects().length);
         const links = [...document.querySelectorAll('a[href*="/jobs/view/"]')].filter(a => a.getClientRects().length);
         const candidates = [...document.querySelectorAll('main, section, ul, [role="list"], div')]
           .filter(e => e.getClientRects().length && e.scrollHeight > e.clientHeight + 100 &&
-            e.querySelector('a[href*="/jobs/view/"]'))
+            e.querySelector('[role="button"][componentkey^="job-card-component-ref-"]'))
           .map(e => {
             const r = e.getBoundingClientRect();
-            const ownLinks = [...e.querySelectorAll('a[href*="/jobs/view/"]')].filter(a => a.getClientRects().length);
-            const ids = [...new Set(ownLinks.map(getId).filter(Boolean))];
-            const left = Math.min(...ownLinks.map(a => a.getBoundingClientRect().left));
-            return { e, ids, left, width: r.width, height: r.height, count: ownLinks.length };
+            const ownCards = [...e.querySelectorAll('[role="button"][componentkey^="job-card-component-ref-"]')]
+              .filter(card => card.getClientRects().length);
+            const ids = [...new Set(ownCards.map(getId).filter(Boolean))];
+            const left = Math.min(...ownCards.map(card => card.getBoundingClientRect().left));
+            return { e, ids, left, width: r.width, height: r.height, count: ownCards.length };
           })
           .filter(x => x.width > 180 && x.height > 150)
           .sort((a,b) => a.left - b.left || b.ids.length - a.ids.length || b.count - a.count);
@@ -170,8 +176,9 @@ async function main() {
           pane.scrollTop = Math.min(pane.scrollTop + Math.max(500, pane.clientHeight * 0.8), pane.scrollHeight);
         }
         return {
-          ids: chosen?.ids || links.map(getId).filter(Boolean),
+          ids: chosen?.ids || cards.map(getId).filter(Boolean),
           hrefs: links.map(a => a.href).slice(0, 12),
+          cardCount: cards.length,
           paneFound: !!pane, paneClass: String(pane?.className || '').slice(0, 180),
           paneLeft: chosen?.left ?? -1, scrollTop: pane?.scrollTop || 0,
           scrollHeight: pane?.scrollHeight || 0, visibleLinkCount: links.length
@@ -181,13 +188,13 @@ async function main() {
       const beforeSize = observedJobIds.size;
       for (const id of state.ids) observedJobIds.add(id);
       await page.waitForTimeout(1000);
-      const current = await page.evaluate(() => [...document.querySelectorAll('a[href*="/jobs/view/"]')]
-        .filter(a => a.getClientRects().length)
-        .map(a => (a.href.split('/jobs/view/')[1] || '').split(/[/?#]/)[0]).filter(Boolean));
+      const current = await page.evaluate(() => [...document.querySelectorAll('[role="button"][componentkey^="job-card-component-ref-"]')]
+        .filter(e => e.getClientRects().length)
+        .map(e => (e.getAttribute('componentkey').match(/job-card-component-ref-(\\d+)/) || [])[1]).filter(Boolean));
       for (const id of current) observedJobIds.add(id);
       if (observedJobIds.size === beforeSize) stagnantRounds++;
       else stagnantRounds = 0;
-      console.log('Results scroll', n + 1, '| visible links:', state.visibleLinkCount,
+      console.log('Results scroll', n + 1, '| visible links:', state.visibleLinkCount, '| visible cards:', state.cardCount,
         '| unique jobs:', observedJobIds.size, '| left pane:', state.paneFound,
         '| pane left:', state.paneLeft, '| scroll:', state.scrollTop + '/' + state.scrollHeight);
       if (n === 0) console.log('Visible job links:', JSON.stringify(state.hrefs));
@@ -198,6 +205,7 @@ async function main() {
     // LinkedIn frequently changes the outer card markup. Wait for results and
     // fall back to the visible job links if the legacy card selectors are absent.
     const cardSelector = [
+      '[role="button"][componentkey^="job-card-component-ref-"]',
       'li[data-occludable-job-id]',
       '.jobs-search-results__list-item',
       '[data-job-id]',
@@ -320,19 +328,27 @@ async function main() {
         if (!(await card.isVisible().catch(() => false))) continue;
         const cardInfo = await card.evaluate(el => {
           const a = el.querySelector('a[href*="/jobs/view/"]');
+          const componentKey = el.getAttribute('componentkey') || '';
+          const componentId = (componentKey.match(/job-card-component-ref-(\\d+)/) || [])[1] || '';
           return {
             href: a?.href || '',
             text: (el.innerText || '').slice(0, 900),
-            id: el.getAttribute('data-occludable-job-id') || el.getAttribute('data-job-id') || ''
+            id: componentId || el.getAttribute('data-occludable-job-id') || el.getAttribute('data-job-id') || ''
           };
         });
         const id = jobId(cardInfo.href) || String(cardInfo.id).match(/\d{6,}/)?.[0] || '';
         if (!id) continue;
         // Click the actual job-title link rather than the card wrapper:
         // the wrapper can contain company verification badges that open dialogs.
+        if (/\\bApplied\\b/i.test(cardInfo.text)) {
+          console.log('SKIP — already applied:', id, clean(cardInfo.text).slice(0, 120));
+          continue;
+        }
+        // In LinkedIn's AI-powered results UI, each result is a role=button
+        // card keyed by job ID; it has no /jobs/view/ anchor. Click that card.
         const jobLink = card.locator('a[href*="/jobs/view/"]').first();
-        if (!(await jobLink.count())) continue;
-        await jobLink.click({ timeout: 7000 });
+        if (await jobLink.count()) await jobLink.click({ timeout: 7000 });
+        else await card.click({ timeout: 7000 });
         await page.waitForTimeout(500);
         await dismissVerificationDialog(page);
         await page.waitForTimeout(500);
