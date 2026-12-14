@@ -7,7 +7,9 @@ const {prepareIsolatedCV}=require('./v2-cv-preparer');
 
 async function preparePending(options={}) {
   const limit=Math.max(1,Math.min(1000,Number(options.limit)||1000));
-  for(const interrupted of state.summary().jobs.filter(j=>j.status==='PREPARING'))\n    state.updateStatus(interrupted.jobId,'PENDING',{note:'Recovered interrupted preparation; safe retry queued.'});\n  const pending=state.summary().jobs.filter(j=>j.status==='PENDING'&&j.easyApply&&!j.expired&&!j.alreadyApplied).slice(0,limit);
+  for(const interrupted of state.summary().jobs.filter(j=>j.status==='PREPARING')) 
+    state.updateStatus(interrupted.jobId,'PENDING',{note:'Recovered interrupted preparation; safe retry queued.'});
+  const pending=state.summary().jobs.filter(j=>j.status==='PENDING'&&j.easyApply&&!j.expired&&!j.alreadyApplied).slice(0,limit);
   if(!pending.length){console.log('No eligible PENDING Easy Apply jobs.');return;}
   const results=[];
   for(const queued of pending){
