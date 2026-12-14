@@ -16,3 +16,10 @@ test('private candidate source files are not referenced by Git writes',()=>{
  const docs=fs.readFileSync(path.join(__dirname,'../../EASY_APPLY_V2.md'),'utf8');
  assert.match(docs,/must never be committed/i);
 });
+
+test('mutating V2 commands use the exclusive batch lock',()=>{
+ const cli=fs.readFileSync(path.join(__dirname,'../../easy-apply-v2.js'),'utf8');
+ assert.match(cli,/withBatchLock\(async\(\)=>/);
+ const lock=fs.readFileSync(path.join(__dirname,'../../v2-batch-lock.js'),'utf8');
+ assert.match(lock,/openSync\(LOCK,'wx'/);
+});
