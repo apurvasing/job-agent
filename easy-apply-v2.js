@@ -25,12 +25,20 @@ async function main(){
     console.log('No application forms were opened and no applications were submitted.');
     return;
   }
+  if(args.has('--inspect-form')){
+    const jobId=valueAfter('--inspect-form');
+    const {inspectEasyApply}=require('./v2-form-inspector');
+    const result=await inspectEasyApply(jobId);
+    console.log('V2 FORM INSPECTION\\n'+JSON.stringify(result,null,2));
+    console.log('Inspection only: no fields filled and no submission controls clicked.');
+    return;
+  }
   if(args.has('--prepare')){
     const {preparePending}=require('./v2-prepare-runner');
     await preparePending({limit:valueAfter('--limit')});
     return;
   }
-  console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --prepare --limit 1');
+  console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --prepare --limit 1 | --inspect-form <jobId>');
   console.log('Preparation captures a JD and creates an isolated audited CV; it does not open application forms.');
 }
 main().catch(error=>{console.error('EASY APPLY V2 ERROR:',error.message);process.exitCode=1;});
