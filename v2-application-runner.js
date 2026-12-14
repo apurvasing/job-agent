@@ -37,8 +37,8 @@ async function runReadyApplications(options={}){
     await page.goto('https://www.linkedin.com/jobs/view/'+job.jobId+'/',{waitUntil:'domcontentloaded',timeout:45000});
     await page.waitForTimeout(1200);
     const live=await page.evaluate(()=>({
-     url:location.href,title:(document.querySelector('h1')?.innerText||'').replace(/\\s+/g,' ').trim(),
-     company:(document.querySelector('.job-details-jobs-unified-top-card__company-name,.jobs-unified-top-card__company-name')?.innerText||'').replace(/\\s+/g,' ').trim()
+     url:location.href,title:(document.querySelector('h1')?.innerText||'').replace(/\s+/g,' ').trim(),
+     company:(document.querySelector('.job-details-jobs-unified-top-card__company-name,.jobs-unified-top-card__company-name')?.innerText||'').replace(/\s+/g,' ').trim()
     }));
     if(!new RegExp('/jobs/view/'+job.jobId+'(?:/|$)').test(new URL(live.url).pathname))
       throw new Error('Active tab does not match queued LinkedIn job ID.');
