@@ -115,7 +115,7 @@ async function run(page,base,identity,state,save,prepareForJob){
   const discovered=await page.evaluate(()=>{
    const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
    const text=e=>String(e.innerText||e.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim();
-   const all=[...document.querySelectorAll('button')].filter(vis).filter(e=>/^Easy Apply$/i.test(text(e)));
+   const all=[...document.querySelectorAll('button')].filter(vis).filter(e=>/^(Easy Apply|Continue application|Resume application)$/i.test(text(e)));
    const roots=['.jobs-search__job-details--container','.jobs-details','.job-details-jobs-unified-top-card',
      '.jobs-unified-top-card','main'];
    document.querySelectorAll('[data-jobagent-easy-apply-trigger]').forEach(e=>e.removeAttribute('data-jobagent-easy-apply-trigger'));
@@ -123,21 +123,21 @@ async function run(page,base,identity,state,save,prepareForJob){
     const matches=all.filter(e=>!!e.closest(sel));
     if(matches.length===1){
      matches[0].setAttribute('data-jobagent-easy-apply-trigger','1');
-     return {found:true,scope:sel,total:all.length};
+     return {found:true,scope:sel,total:all.length,label:text(matches[0])};
     }
    }
    if(all.length===1){
     all[0].setAttribute('data-jobagent-easy-apply-trigger','1');
-    return {found:true,scope:'unique-visible',total:1};
+    return {found:true,scope:'unique-visible',total:1,label:text(all[0])};
    }
-   return {found:false,total:all.length};
+   return {found:false,total:all.length,labels:all.map(text)};
   });
   if(!discovered.found){
    console.log('EASY APPLY LAUNCH DIAGNOSTIC:',JSON.stringify({discovery:discovered,modal:opened.diagnostic||[]}));
    if(await humanHandoff(['Open Easy Apply for the current LinkedIn job in Chrome; close any messaging overlay if necessary'])){
     const manuallyOpened=await modal(page);
     if(!manuallyOpened.root)return {status:'blocked',reason:'Easy Apply modal still not found after handoff',diagnostic:manuallyOpened.diagnostic||[]};
-   }else return {status:'blocked',reason:'No unique active-job Easy Apply button',discovery:discovered};
+   }else return {status:'blocked',reason:'No unique active-job Easy Apply/Continue application button',discovery:discovered};
   }
   if(discovered.found){
    await pause(page);
