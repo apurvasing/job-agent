@@ -1,0 +1,89 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const ROOT = path.join(__dirname, 'application_sessions', 'easy_apply_v2');
+const QUEUE = path.join(ROOT, 'queue.json');
+const STATUSES = new Set(['PENDING','PREPARING','READY_FOR_REVIEW','NEEDS_INPUT','PAUSED','SKIPPED','FAILED','SUBMITTED']);
+const hash = value => crypto.createHash('sha256').update(String(value)).digest('hex');
+const clean = value => String(value || '').replace(/\\s+/g, ' ').trim();
+function ensureRoot(){ fs.mkdirSync(path.join(ROOT,'jobs'), {recursive:true, mode:0o700}); }
+function readJson(file, fallback){
+  try { return JSON.parse(fs.readFileSync(file,'utf8')); }
+  catch (error) { if(error.code === 'ENOENT') return fallback; throw error; }
+}
+function atomicWrite(file, value){
+  ensureRoot();
+  const temp = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(temp, JSON.stringify(value,null,2)+'\\n', {mode:0o600});
+  fs.renameSync(temp,file);
+}
+function jobKey(job){
+  const id = String(job.jobId || '').match(/^\\d{6,20}$/)?.[0];
+  if(!id) throw new Error('A verified LinkedIn numeric job ID is required.');
+  return id;
+}
+function loadQueue(){
+  ensureRoot();
+  const queue = readJson(QUEUE,{version:2,updatedAt:null,jobs:[]});
+  if(queue.version !== 2 || !Array.isArray(queue.jobs)) throw new Error('V2 queue schema is invalid.');
+  return queue;
+}
+function saveQueue(queue){
+  queue.updatedAt = new Date().toISOString();
+  atomicWrite(QUEUE,queue);
+  return queue;
+}
+function upsertSavedJobs(jobs){
+  const queue = loadQueue();
+  const byId = new Map(queue.jobs.map(job => [job.jobId,job]));
+  for(const source of jobs){
+    const jobId = jobKey(source);
+    const previous = byId.get(jobId);
+    const record = {
+      jobId, title:clean(source.title), company:clean(source.company),
+      url:String(source.url), easyApply:source.easyApply === true,
+      saved:true, source:'linkedin-saved-jobs',
+      fingerprint:hash([jobId,clean(source.title).toLowerCase(),clean(source.company).toLowerCase(),String(source.url)].join('|')),
+      firstSeenAt:previous?.firstSeenAt || new Date().toISOString(),
+      lastSeenAt:new Date().toISOString(),
+      status:previous?.status || 'PENDING',
+      submitted:false
+    };
+    if(previous && previous.fingerprint !== record.fingerprint){
+      record.status = 'NEEDS_INPUT';
+      record.identityChanged = true;
+    }
+    if(previous?.status === 'SUBMITTED') record.status = 'SUBMITTED';
+    if(!record.easyApply && record.status === 'PENDING') record.status = 'SKIPPED';
+    byId.set(jobId,record);
+    const jobDir = path.join(ROOT,'jobs',jobId);
+    fs.mkdirSync(jobDir,{recursive:true,mode:0o700});
+    atomicWrite(path.join(jobDir,'job.json'),record);
+  }
+  queue.jobs = [...byId.values()].sort((a,b)=>a.jobId.localeCompare(b.jobId));
+  return saveQueue(queue);
+}
+function updateStatus(jobId,status,details={}){
+  if(!STATUSES.has(status)) throw new Error('Unsupported V2 status: '+status);
+  const queue=loadQueue(), job=queue.jobs.find(item=>item.jobId===String(jobId));
+  if(!job) throw new Error('Job is not present in the V2 queue.');
+  if(status==='SUBMITTED' && details.userConfirmed !== true)
+    throw new Error('SUBMITTED can only be recorded after explicit user confirmation.');
+  job.status=status;
+  job.updatedAt=new Date().toISOString();
+  job.submitted=status==='SUBMITTED';
+  if(status!=='SUBMITTED') job.submitted=false;
+  job.details=details.note ? String(details.note).slice(0,300) : job.details;
+  atomicWrite(path.join(ROOT,'jobs',job.jobId,'job.json'),job);
+  saveQueue(queue);
+  return job;
+}
+function summary(){
+  const queue=loadQueue(), counts={};
+  for(const status of STATUSES) counts[status]=0;
+  for(const job of queue.jobs) counts[job.status]=(counts[job.status]||0)+1;
+  return {root:ROOT,total:queue.jobs.length,counts,jobs:queue.jobs};
+}
+module.exports={ROOT,STATUSES,loadQueue,saveQueue,upsertSavedJobs,updateStatus,summary};
