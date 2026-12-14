@@ -7,7 +7,8 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "discover": "node linkedin-discover.js",
     "easy-apply:v2": "node easy-apply-v2.js",
-    "test:v2": "node --test tests/v2"
+    "test:v2": "node --test tests/v2",
+    "check:v2": "node --check easy-apply-v2.js && node --check v2-application-runner.js && node --check v2-easy-apply-worker.js && node --check v2-prepare-runner.js"
   },
   "keywords": [],
   "author": "",
