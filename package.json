@@ -5,7 +5,8 @@
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "discover": "node linkedin-discover.js"
+    "discover": "node linkedin-discover.js",
+    "easy-apply:v2": "node easy-apply-v2.js"
   },
   "keywords": [],
   "author": "",
