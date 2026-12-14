@@ -56,7 +56,7 @@ function upsertSavedJobs(jobs){
       record.identityChanged = true;
     }
     if(previous?.status === 'SUBMITTED') record.status = 'SUBMITTED';
-    if(!record.easyApply && record.status === 'PENDING') record.status = 'SKIPPED';
+    if((!record.easyApply || record.expired || record.alreadyApplied) && record.status === 'PENDING') {\n      record.status = 'SKIPPED';\n      record.details = record.alreadyApplied ? 'LinkedIn card indicates already applied' :\n        record.expired ? 'LinkedIn card indicates job is unavailable' : 'Not marked Easy Apply';\n    }
     byId.set(jobId,record);
     const jobDir = path.join(ROOT,'jobs',jobId);
     fs.mkdirSync(jobDir,{recursive:true,mode:0o700});
