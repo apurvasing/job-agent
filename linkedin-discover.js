@@ -2,11 +2,14 @@
 // LinkedIn discovery: score search results against Apurva's verified product profile
 // and save strong matches directly on LinkedIn. This script never opens Apply or submits.
 const { chromium } = require('playwright');
+const fs = require('node:fs');
+const crypto = require('node:crypto');
 
 const CDP = process.env.JOB_AGENT_CDP || 'http://127.0.0.1:9223';
 const MIN_SCORE = Number(process.env.JOB_MATCH_THRESHOLD || 65);
 const MAX_JOBS = Math.max(30, Math.min(100, Number(process.env.JOB_DISCOVERY_LIMIT || 100))); 
 const TARGET_SAVES = Math.max(1, Math.min(100, Number(process.env.JOB_DISCOVERY_TARGET_SAVES || 30)));
+const DIAGNOSTIC_MODE = process.env.JOB_DISCOVERY_DIAGNOSTIC === '1';
 
 const PROFILE = {
   role: ['product manager','senior product manager','technical product manager','group product manager',
@@ -84,6 +87,13 @@ async function dismissVerificationDialog(page) {
 }
 
 async function main() {
+  if (DIAGNOSTIC_MODE) {
+    const source = fs.readFileSync(__filename);
+    console.log('DIAGNOSTIC SOURCE:', JSON.stringify({
+      path: __filename, sha256: crypto.createHash('sha256').update(source).digest('hex')
+    }));
+    console.log('DIAGNOSTIC MODE: Save and Unsave actions are disabled; normal selectors, validation, scoring, and matching remain active.');
+  }
   const browser = await chromium.connectOverCDP(CDP);
   try {
     const contexts = browser.contexts();
@@ -146,6 +156,14 @@ async function main() {
     // Select the scrollable container on the left that actually owns job links.
     const scrollRounds = Math.max(12, Math.min(40, Number(process.env.JOB_DISCOVERY_SCROLL_ROUNDS || 24)));
     const observedJobIds = new Set();
+    const diagnosticCounts = {
+      cardsScanned: 0, descriptionsExtracted: 0, validationPassed: 0,
+      rejected: 0, scored: 0, saved: 0
+    };
+    const rejectDiagnostic = (id, reason) => {
+      diagnosticCounts.rejected++;
+      console.log('CARD REJECTED:', JSON.stringify({ jobId: id || '', reason }));
+    };
     let stagnantRounds = 0;
     let resultsPaneFound = false;
     for (let n = 0; n < scrollRounds; n++) {
@@ -239,6 +257,7 @@ async function main() {
     }
     const count = Math.min(cardCount, MAX_JOBS);
     console.log('Loaded job cards:', cardCount, '| scanning:', count, '| threshold:', MIN_SCORE, '| target verified saves:', TARGET_SAVES, '| locations: India + UAE');
+    if (DIAGNOSTIC_MODE) console.log('DIAGNOSTIC CARDS DISCOVERED:', cardCount);
     const paneDiagnostics = await page.evaluate(() => {
       const visible = e => !!e.getClientRects().length;
       const link = [...document.querySelectorAll('a[href*="/jobs/view/"]')].find(visible);
@@ -326,10 +345,27 @@ async function main() {
 
     const seen = new Set();
     const results = [];
-    for (let i = 0; i < count && results.filter(x => x.savedOnLinkedIn).length < TARGET_SAVES; i++) {
+    for (let i = 0; i < count && (DIAGNOSTIC_MODE || results.filter(x => x.newlySavedOnLinkedIn).length < TARGET_SAVES); i++) {
+      if (DIAGNOSTIC_MODE) diagnosticCounts.cardsScanned++;
       const card = cards.nth(i);
       try {
-        if (!(await card.isVisible().catch(() => false))) continue;
+        if (!(await card.isVisible().catch(() => false))) {
+          if (DIAGNOSTIC_MODE) {
+            const hiddenInfo = await card.evaluate(el => ({
+              key: el.getAttribute('componentkey') || '',
+              text: (el.innerText || '').slice(0, 900),
+              id: el.getAttribute('data-occludable-job-id') || el.getAttribute('data-job-id') || ''
+            })).catch(() => ({ key: '', text: '', id: '' }));
+            const hiddenId = (hiddenInfo.key.match(/job-card-component-ref-(\d+)/) || [])[1] || hiddenInfo.id;
+            const hiddenLines = hiddenInfo.text.split('\n').map(clean).filter(Boolean);
+            const hiddenTitle = hiddenLines.find(x => x.length > 3 &&
+              !/^(save|saved|easy apply|promoted|are these results helpful|was this job relevant)$/i.test(x)) || '';
+            console.log('CARD:', JSON.stringify({ index: i + 1, jobId: hiddenId, cardTitle: hiddenTitle,
+              applied: /\bApplied\b/i.test(hiddenInfo.text), saved: /\bSaved\b/i.test(hiddenInfo.text), visible: false }));
+            rejectDiagnostic(hiddenId, 'Card is not visible.');
+          }
+          continue;
+        }
         const cardInfo = await card.evaluate(el => {
           const a = el.querySelector('a[href*="/jobs/view/"]');
           const componentKey = el.getAttribute('componentkey') || '';
@@ -341,33 +377,71 @@ async function main() {
           };
         });
         const id = jobId(cardInfo.href) || String(cardInfo.id).match(/\d{6,}/)?.[0] || '';
-        if (!id) continue;
+        const cardLines = cardInfo.text.split('\n').map(clean).filter(Boolean);
+        const cardTitle = cardLines.find(x => x.length > 3 &&
+          !/^(save|saved|easy apply|promoted|are these results helpful|was this job relevant)$/i.test(x)) || '';
+        const cardApplied = /\bApplied\b/i.test(cardInfo.text);
+        const cardSaved = /\bSaved\b/i.test(cardInfo.text);
+        if (DIAGNOSTIC_MODE) console.log('CARD:', JSON.stringify({
+          index: i + 1, jobId: id, cardTitle, applied: cardApplied, saved: cardSaved
+        }));
+        if (!id) {
+          if (DIAGNOSTIC_MODE) rejectDiagnostic('', 'No job ID extracted from card href or component key.');
+          continue;
+        }
         // Click the actual job-title link rather than the card wrapper:
         // the wrapper can contain company verification badges that open dialogs.
-        if (/\bApplied\b/i.test(cardInfo.text)) {
+        if (cardApplied) {
           console.log('SKIP — already applied:', id, clean(cardInfo.text).slice(0, 120));
+          if (DIAGNOSTIC_MODE) rejectDiagnostic(id, 'Card text marks the job Applied.');
           continue;
         }
         // In LinkedIn's AI-powered results UI, each result is a role=button
         // card keyed by job ID; it has no /jobs/view/ anchor. Click that card.
         const jobLink = card.locator('a[href*="/jobs/view/"]').first();
-        if (await jobLink.count()) await jobLink.click({ timeout: 7000 });
-        else await card.click({ timeout: 7000 });
+        try {
+          if (await jobLink.count()) await jobLink.click({ timeout: 7000 });
+          else await card.click({ timeout: 7000 });
+          if (DIAGNOSTIC_MODE) console.log('CARD CLICK:', JSON.stringify({ jobId: id, succeeded: true }));
+        } catch (e) {
+          if (DIAGNOSTIC_MODE) console.log('CARD CLICK:', JSON.stringify({ jobId: id, succeeded: false, error: String(e.message || e) }));
+          throw e;
+        }
         await page.waitForTimeout(500);
         await dismissVerificationDialog(page);
         await page.waitForTimeout(500);
+        if (DIAGNOSTIC_MODE) console.log('SELECTED JOB URL:', JSON.stringify({
+          jobId: id, url: page.url(), currentJobId: new URL(page.url()).searchParams.get('currentJobId')
+        }));
         const detail = await page.evaluate(() => {
           const visible = e => !!e && !!e.getClientRects().length;
-          const selectors = ['.jobs-search__job-details--container', '.jobs-details',
-            '.job-view-layout', '.jobs-unified-top-card'];
+          const selectedJobId = new URL(location.href).searchParams.get('currentJobId') || '';
+          const titleLink = [...document.querySelectorAll('a[href*="/jobs/view/"]')]
+            .find(a => visible(a) && selectedJobId &&
+              (a.href.match(/jobs\/view\/(\d+)/) || [])[1] === selectedJobId &&
+              a.getBoundingClientRect().left > window.innerWidth * 0.4);
           let root = null;
-          for (const s of selectors) {
-            const el = [...document.querySelectorAll(s)].find(visible);
-            if (el && (el.innerText || '').length > 150) { root = el; break; }
+          for (let el = titleLink; el && el !== document.body; el = el.parentElement) {
+            const rect = el.getBoundingClientRect();
+            const hasAboutHeading = [...el.querySelectorAll('h1,h2,h3,[role="heading"]')]
+              .some(h => visible(h) && (h.innerText || h.textContent || '').trim().toLowerCase() === 'about the job');
+            const hasSaveControl = [...el.querySelectorAll('button,[role="button"]')].some(b => {
+              const label = [b.getAttribute('aria-label'), b.getAttribute('title'), b.innerText, b.textContent]
+                .filter(Boolean).join(' ').toLowerCase();
+              return visible(b) && label.includes('save');
+            });
+            if (visible(el) && rect.left > window.innerWidth * 0.4 &&
+                hasAboutHeading && hasSaveControl && el.contains(titleLink)) {
+              root = el;
+              break;
+            }
           }
-          if (!root) return { title: '', company: '', description: '', buttons: [], text: '',
+          if (!root || !titleLink || !root.contains(titleLink)) return { currentJobId: selectedJobId,
+            titleLinkFound: !!titleLink,
+            titleLinkJobId: (titleLink?.href.match(/jobs\/view\/(\d+)/) || [])[1] || '',
+            title: '', company: '', description: '', buttons: [], text: '',
             rootTag: '', rootClass: '', descCandidateCount: 0, rootFound: false,
-            appliedStatus: false };
+            appliedStatus: false, saveState: 'unknown' };
           document.querySelectorAll('[data-jobagent-detail-root]').forEach(e => e.removeAttribute('data-jobagent-detail-root'));
           root.setAttribute('data-jobagent-detail-root', '1');
           const titleSelectors = [
@@ -376,7 +450,8 @@ async function main() {
             'h1.t-24',
             'h1'
           ];
-          let title = '';
+          let title = root.contains(titleLink)
+            ? (titleLink.innerText || titleLink.textContent || '').trim() : '';
           for (const selector of titleSelectors) {
             const candidate = [...root.querySelectorAll(selector)].filter(visible)
               .map(e => (e.innerText || e.textContent || '').trim())
@@ -388,9 +463,22 @@ async function main() {
           const descCandidates = [...root.querySelectorAll('#job-details,.jobs-description-content__text,[class*="jobs-description"],[class*="job-details"],[class*="description"]')]
             .filter(visible).map(e => e.innerText || '').filter(x => x.trim().length > 100)
             .sort((a,b) => b.length-a.length);
-          const desc = descCandidates[0] || '';
+          const aboutHeading = [...root.querySelectorAll('h1,h2,h3,[role="heading"]')]
+            .find(h => visible(h) && (h.innerText || h.textContent || '').trim().toLowerCase() === 'about the job');
+          const aboutSection = aboutHeading?.parentElement?.parentElement;
+          const desc = descCandidates[0] || (aboutSection && root.contains(aboutSection) ? aboutSection.innerText : '') || '';
           const buttons = [...root.querySelectorAll('button')].filter(visible)
             .map(b => ({ text: (b.innerText || '').trim(), aria: b.getAttribute('aria-label') || '' }));
+          const saveControls = [...root.querySelectorAll('button,[role="button"]')].filter(visible).map(b => ({
+            text: (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim(),
+            aria: (b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim(),
+            title: (b.getAttribute('title') || '').replace(/\s+/g, ' ').trim()
+          }));
+          const savedControl = saveControls.find(b =>
+            /^unsave the job$/i.test(b.aria) || /^unsave the job$/i.test(b.title) || /^saved$/i.test(b.text));
+          const unsavedControl = saveControls.find(b =>
+            /^save the job$/i.test(b.aria) || /^save the job$/i.test(b.title) || /^save$/i.test(b.text));
+          const saveState = savedControl ? 'saved' : unsavedControl ? 'unsaved' : 'unknown';
           const statusElements = [...root.querySelectorAll(
             '[data-test-job-state], [class*="application-status" i], [aria-label*="Applied" i], button'
           )].filter(visible);
@@ -399,37 +487,68 @@ async function main() {
               .replace(/\s+/g, ' ').trim();
             return /^(applied|application submitted)$/i.test(label);
           });
-          return { title, company, description: desc, buttons, rootFound: true, appliedStatus,
+          return { currentJobId: selectedJobId, titleLinkFound: !!titleLink,
+            titleLinkJobId: (titleLink.href.match(/jobs\/view\/(\d+)/) || [])[1] || '',
+            title, company, description: desc, buttons, rootFound: true, appliedStatus, saveState,
             text: (root.innerText || '').slice(0, 15000),
             rootTag: root.tagName, rootClass: String(root.className || '').slice(0, 180),
             descCandidateCount: descCandidates.length };
         });
+        if (DIAGNOSTIC_MODE) console.log('DETAIL ROOT:', JSON.stringify({
+          currentJobId: detail.currentJobId,
+          jobId: id, titleLinkFound: detail.titleLinkFound, titleLinkJobId: detail.titleLinkJobId,
+          rootFound: detail.rootFound, saveState: detail.saveState
+        }));
         if (!detail.rootFound) {
           console.log('SKIP — selected job details panel not found:', id);
+          if (DIAGNOSTIC_MODE) {
+            const reason = !detail.titleLinkFound
+              ? 'No visible right-side title link matched currentJobId.'
+              : detail.titleLinkJobId !== id
+                ? 'Selected title-link job ID (' + detail.titleLinkJobId + ') does not match card job ID (' + id + ').'
+                : 'No visible right-side ancestor contained the exact About the job heading and a Save/Unsave control.';
+            rejectDiagnostic(id, reason);
+          }
           continue;
         }
-        if (detail.appliedStatus) {
-          console.log('SKIP — LinkedIn marks this job as applied:', id);
-          continue;
-        }
-        const cardLines = cardInfo.text.split('\n').map(clean).filter(Boolean);
-        const cardTitle = cardLines.find(x => x.length > 3 &&
-          !/^(save|saved|easy apply|promoted|are these results helpful|was this job relevant)$/i.test(x)) || '';
+        if (DIAGNOSTIC_MODE && detail.saveState === 'saved') diagnosticCounts.saved++;
         const title = clean(detail.title || cardTitle);
         const company = clean(detail.company || cardLines[1] || '');
         const description = clean(detail.description || detail.text);
-        if (!title || /are these results helpful|was this job relevant|give feedback/i.test(title) || description.length < 120) {
+        if (DIAGNOSTIC_MODE) {
+          if (description.length) diagnosticCounts.descriptionsExtracted++;
+          console.log('EXTRACTED DETAILS:', JSON.stringify({
+            jobId: id, title, company, cleanedDescriptionLength: description.length,
+            descriptionFirst300: description.slice(0, 300)
+          }));
+        }
+        if (detail.appliedStatus) {
+          console.log('SKIP — LinkedIn marks this job as applied:', id);
+          if (DIAGNOSTIC_MODE) rejectDiagnostic(id, 'Selected details status marks the job Applied.');
+          continue;
+        }
+        const validationFailures = [];
+        if (!title) validationFailures.push('Missing title.');
+        if (/are these results helpful|was this job relevant|give feedback/i.test(title)) validationFailures.push('Title is feedback text.');
+        if (description.length < 120) validationFailures.push('Cleaned description is shorter than 120 characters.');
+        const validationPassed = validationFailures.length === 0;
+        if (DIAGNOSTIC_MODE && validationPassed) diagnosticCounts.validationPassed++;
+        if (!validationPassed) {
           console.log('SKIP — insufficient job details:', id, JSON.stringify({
             title, company, descriptionLength: description.length,
             detailTitle: detail.title, rootTag: detail.rootTag, rootClass: detail.rootClass,
             descCandidateCount: detail.descCandidateCount,
             textPreview: clean(detail.text).slice(0, 650)
           }));
+          if (DIAGNOSTIC_MODE) rejectDiagnostic(id, validationFailures.join(' '));
           continue;
         }
+        if (DIAGNOSTIC_MODE) console.log('DESCRIPTION VALIDATION:', JSON.stringify({ jobId: id, passed: true, threshold: 120 }));
         const url = 'https://www.linkedin.com/jobs/view/' + id + '/';
         const match = scoreJob(title, description);
+        if (DIAGNOSTIC_MODE) diagnosticCounts.scored++;
         let saved = false;
+        let newlySavedOnLinkedIn = false;
         let saveStatus = 'below-threshold';
         if (match.score >= MIN_SCORE) {
           const detailRoot = page.locator('[data-jobagent-detail-root="1"]');
@@ -450,36 +569,37 @@ async function main() {
           const describe = x => [x.aria, x.title, x.text, x.control].join(' ').replace(/\\s+/g, ' ').trim();
           // Use string checks rather than regex word boundaries: the prior
           // generated regex was double-escaped and never matched "Save the job".
-          const savedControl = controlInfo.find(x => {
-            const label = describe(x).toLowerCase();
-            return label.includes('saved') || label.includes('unsave') || label.includes('remove saved');
-          });
-          const saveControl = controlInfo.find(x => {
-            const label = describe(x).toLowerCase();
-            return label.includes('save') && !label.includes('saved') && !label.includes('search');
-          });
+          const savedControl = detail.saveState === 'saved';
+          const saveControl = detail.saveState === 'unsaved' && controlInfo.find(x =>
+            /^save the job$/i.test(x.aria.trim()) || /^save the job$/i.test(x.title.trim()) || /^save$/i.test(x.text.trim()));
           if (savedControl) {
             saved = true; saveStatus = 'already-saved';
           } else if (saveControl) {
-            await saveControl.locator.click({ timeout: 6000 });
-            await page.waitForTimeout(900);
-            const after = [];
-            for (let c = 0; c < await controls.count(); c++) {
-              const el = controls.nth(c);
-              if (!(await el.isVisible().catch(() => false))) continue;
-              const info = await el.evaluate(e => ({
-                text: (e.innerText || e.textContent || '').trim(),
-                aria: e.getAttribute('aria-label') || '',
-                title: e.getAttribute('title') || '',
-                control: e.getAttribute('data-control-name') || ''
-              }));
-              after.push([info.aria, info.title, info.text, info.control].join(' '));
+            if (DIAGNOSTIC_MODE) {
+              saveStatus = 'diagnostic-save-disabled';
+              console.log('SAVE ACTION SUPPRESSED:', JSON.stringify({ jobId: id, reason: 'Diagnostic mode.' }));
+            } else {
+              await saveControl.locator.click({ timeout: 6000 });
+              await page.waitForTimeout(900);
+              const after = [];
+              for (let c = 0; c < await controls.count(); c++) {
+                const el = controls.nth(c);
+                if (!(await el.isVisible().catch(() => false))) continue;
+                const info = await el.evaluate(e => ({
+                  text: (e.innerText || e.textContent || '').trim(),
+                  aria: e.getAttribute('aria-label') || '',
+                  title: e.getAttribute('title') || '',
+                  control: e.getAttribute('data-control-name') || ''
+                }));
+                after.push([info.aria, info.title, info.text, info.control].join(' '));
+              }
+              saved = after.some(x => {
+                const label = x.toLowerCase();
+                return label.includes('saved') || label.includes('unsave') || label.includes('remove saved');
+              });
+              newlySavedOnLinkedIn = saved;
+              saveStatus = saved ? 'saved-and-verified' : 'save-clicked-not-confirmed';
             }
-            saved = after.some(x => {
-              const label = x.toLowerCase();
-              return label.includes('saved') || label.includes('unsave') || label.includes('remove saved');
-            });
-            saveStatus = saved ? 'saved-and-verified' : 'save-clicked-not-confirmed';
           } else {
             saveStatus = 'save-button-not-found';
             console.log('SAVE CONTROL DIAGNOSTIC:', JSON.stringify(controlInfo.map(({text,aria,title,control,pressed}) =>
@@ -489,28 +609,40 @@ async function main() {
         const item = {
           jobId: id, title, company, url, matchScore: match.score,
           matchReasons: match.reasons, matchedTerms: match.matched,
-          savedOnLinkedIn: saved, saveStatus,
+          savedOnLinkedIn: saved, newlySavedOnLinkedIn, saveStatus,
           status: saved ? 'Saved — ready to review/apply' : (match.score >= MIN_SCORE ? 'Needs save verification' : 'Below match threshold'),
           scannedAt: new Date().toISOString()
         };
         seen.add(id);
         results.push(item);
         console.log((match.score >= MIN_SCORE ? 'MATCH' : 'SKIP') + ' ' + match.score + '% | ' + title + ' | ' + company + ' | ' + saveStatus);
+        if (DIAGNOSTIC_MODE && match.score < MIN_SCORE) rejectDiagnostic(id, 'Score below existing match threshold: ' + match.score + ' < ' + MIN_SCORE + '.');
       } catch (e) {
         console.log('JOB SCAN ERROR #' + (i + 1) + ':', String(e.message || e).split('\n')[0].slice(0, 180));
+        if (DIAGNOSTIC_MODE) {
+          rejectDiagnostic('', 'Exception while scanning card #' + (i + 1) + '.');
+          console.error('JOB SCAN STACK #' + (i + 1) + ':', e.stack || e);
+        }
       }
     }
 
     const matched = results.filter(x => x.matchScore >= MIN_SCORE);
     const savedCount = results.filter(x => x.savedOnLinkedIn).length;
+    const newlySavedCount = results.filter(x => x.newlySavedOnLinkedIn).length;
+    if (DIAGNOSTIC_MODE) console.log('DIAGNOSTIC FINAL COUNTS:', JSON.stringify({
+      cardsDiscovered: cardCount,
+      ...diagnosticCounts,
+      savedOnLinkedInConfirmedInResults: savedCount,
+      saveActionsDisabled: true
+    }));
     if (results.length === 0) {
       throw new Error('No usable job descriptions were extracted. No jobs were scored or saved; keep the LinkedIn search tab open and share the full diagnostic output above.');
     }
     console.log('\nDISCOVERY COMPLETE');
     console.log('Scanned:', results.length, '| matched:', matched.length, '| saved/verified:', savedCount, '| target:', TARGET_SAVES);
-    if (savedCount >= TARGET_SAVES) console.log('Target reached: verified saved jobs are in LinkedIn → My jobs → Saved.');
-    else if (savedCount > 0) console.log('Partial result: LinkedIn exposed only enough qualifying jobs to verify ' + savedCount + ' saves; rerun with broader search filters or more scroll rounds.');
-    else console.log('No jobs were verified as saved. Check SAVE CONTROL DIAGNOSTIC before treating this run as complete.');
+    if (newlySavedCount >= TARGET_SAVES) console.log('Target reached: ' + newlySavedCount + ' newly saved jobs were verified in LinkedIn → My jobs → Saved.');
+    else if (newlySavedCount > 0) console.log('Partial result: LinkedIn confirmed ' + newlySavedCount + ' newly saved jobs; rerun with broader search filters or more scroll rounds.');
+    else console.log('No newly saved jobs were verified. Check SAVE CONTROL DIAGNOSTIC before treating this run as complete.');
     console.log('No local tracker files were created. No applications were opened or submitted.');
   } finally {
     await browser.close().catch(() => {});
