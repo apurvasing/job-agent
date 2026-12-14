@@ -12,9 +12,9 @@
 
     npm run easy-apply:v2 -- --scan
     npm run easy-apply:v2 -- --status
-    npm run easy-apply:v2 -- --prepare --limit 1
+    npm run easy-apply:v2 -- --prepare --limit 1\n    npm run easy-apply:v2 -- --run-ready --limit 1
 
-To inspect one application form without filling it:
+`--run-ready` is the first V2 worker integration. It opens each READY_FOR_REVIEW job, verifies the live job identity, fills only verified profile/compensation facts, uploads the job-specific two-page CV with positive file/UI checks, and advances only intermediate Next/Continue/Review steps. It pauses for unknown mandatory fields and stops at the final review screen. Default concurrency is one. Do not use it until `--scan` and `--prepare` have been locally validated. It has not yet passed a live end-to-end acceptance run.\n\nTo inspect one application form without filling it:
 
     npm run easy-apply:v2 -- --inspect-form 4461328533
 
@@ -44,4 +44,4 @@ It does not fill fields, upload a CV, advance the form or submit.
 - No final Submit / Send / confirmation control is clicked.
 - No submitted application is withdrawn or modified.
 - Unknown mandatory facts, CAPTCHA, OTP and session expiry pause for the user.
-- Three-tab concurrency remains disabled pending end-to-end single-worker validation.
+- Three-tab concurrency remains disabled pending end-to-end single-worker validation.\n- Never click Submit, Submit application, Send or final confirmation manually through automation; the user reviews and submits.
