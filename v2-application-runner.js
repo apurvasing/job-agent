@@ -14,7 +14,7 @@ function atomic(file,value){
  fs.renameSync(temp,file);
 }
 async function runReadyApplications(options={}){
- const limit=Math.max(1,Math.min(3,Number(options.limit)||1));
+ const limit=Math.max(1,Math.min(1,Number(options.limit)||1));
  const ready=state.summary().jobs.filter(j=>j.status==='READY_FOR_REVIEW'&&j.easyApply&&!j.expired&&!j.alreadyApplied).slice(0,limit);
  if(!ready.length){console.log('No READY_FOR_REVIEW jobs. Run --prepare first.');return;}
  const browser=await chromium.connectOverCDP(CDP);
