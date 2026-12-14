@@ -270,12 +270,13 @@ async function main() {
           text: (a.innerText || a.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 110),
           href: a.getAttribute('href') || ''
         }));
-        const scrollables = [...document.querySelectorAll('body *')].filter(e => {
+        const scrollableEls = [...document.querySelectorAll('body *')].filter(e => {
           if (!visible(e)) return false;
           const r = e.getBoundingClientRect();
           return r.left < innerWidth * 0.58 && r.width > 180 && r.height > 140 &&
             e.scrollHeight > e.clientHeight + 100;
-        }).map(e => {
+        });
+        const scrollables = scrollableEls.map(e => {
           const r = e.getBoundingClientRect();
           return {
             tag: e.tagName, cls: String(e.className || '').slice(0, 140),
@@ -289,9 +290,23 @@ async function main() {
             }))
           };
         }).sort((a,b) => a.left - b.left || b.scrollHeight - a.scrollHeight).slice(0, 12);
+        const leftList = scrollableEls.filter(e => {
+          const r = e.getBoundingClientRect();
+          return r.left < innerWidth * 0.25 && r.width < innerWidth * 0.5;
+        }).sort((a,b) => b.scrollHeight - a.scrollHeight)[0];
+        const leftTree = leftList ? [...leftList.querySelectorAll('*')].filter(visible).slice(0, 100).map(e => ({
+          tag: e.tagName, role: e.getAttribute('role') || '',
+          cls: String(e.className || '').slice(0, 120),
+          aria: e.getAttribute('aria-label') || '',
+          testid: e.getAttribute('data-testid') || '',
+          href: e.getAttribute('href') || '',
+          tabindex: e.getAttribute('tabindex') || '',
+          text: (e.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 180),
+          html: e.outerHTML.slice(0, 420)
+        })) : [];
         return { title: document.title, url: location.href,
           bodyPreview: (document.body?.innerText || '').slice(0, 1200),
-          anchors, leftScrollables: scrollables };
+          anchors, leftScrollables: scrollables, leftTree };
       });
       console.log('AI SEARCH RESULTS UI DIAGNOSTICS:', JSON.stringify(uiDiagnostics));
       throw new Error('Only ' + uniqueResultIds.length + ' unique job-detail link(s) are exposed. Stopping safely rather than treating the selected-job pane as search cards. No jobs were saved.');
