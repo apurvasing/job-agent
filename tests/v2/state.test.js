@@ -1,7 +1,9 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const state=require('../../easy-apply-state');\nconst fs=require('node:fs');\nconst path=require('node:path');
+const state=require('../../easy-apply-state');
+const fs=require('node:fs');
+const path=require('node:path');
 
 test('V2 queue schema and status set are available',()=>{
  const q=state.loadQueue();
@@ -18,4 +20,8 @@ test('submission status requires explicit user confirmation',()=>{
 test('job key validation rejects non-numeric identities',()=>{
  assert.throws(()=>state.upsertSavedJobs([{jobId:'abc'}]),/numeric job ID/);
 });
-\ntest('submitted application records cannot be changed to another status',()=>{\n const source=fs.readFileSync(path.join(__dirname,'../../easy-apply-state.js'),'utf8');\n assert.match(source,/job\.submitted === true && status !== 'SUBMITTED'/);\n});\n
+
+test('submitted application records cannot be changed to another status',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../../easy-apply-state.js'),'utf8');
+ assert.match(source,/job.submitted === true && status !== 'SUBMITTED'/);
+});
