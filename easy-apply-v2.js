@@ -17,7 +17,7 @@ async function main(){
   }
   if(args.has('--scan')){
     const result=await readSavedJobs();
-    const queue=state.upsertSavedJobs(result.jobs);
+    const queue=state.upsertSavedJobs(result.jobs,{complete:result.complete===true});
     console.log('SAVED JOBS SCAN COMPLETE');
     console.log(JSON.stringify({page:result.pageUrl,detected:result.jobs.length,
       easyApply:result.jobs.filter(j=>j.easyApply).length,
@@ -35,8 +35,8 @@ async function main(){
   }
   if(args.has('--batch')){
     const scan=await readSavedJobs();
-    const inventory=state.upsertSavedJobs(scan.jobs);
-    console.log('Saved Jobs inventory refreshed:',scan.jobs.length,'jobs; queue total:',inventory.jobs.length);
+    const inventory=state.upsertSavedJobs(scan.jobs,{complete:scan.complete===true});
+    console.log('Saved Jobs inventory refreshed:',scan.jobs.length,'jobs; complete scan:',scan.complete===true,'; queue total:',inventory.jobs.length);
     const {preparePending}=require('./v2-prepare-runner');
     const {runReadyApplications}=require('./v2-application-runner');
     await preparePending({limit:valueAfter('--limit')});
