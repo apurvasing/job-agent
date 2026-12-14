@@ -1,32 +1,44 @@
 # Easy Apply Manager V2
 
-V2 is isolated from the existing V1 application workflow and stores its state under
-`application_sessions/easy_apply_v2/`. Do not move, clean, or repurpose V1 session folders.
+V2 is isolated from V1. All state and generated files belong under
+application_sessions/easy_apply_v2/. Do not move, clean or repurpose V1 session folders.
 
-## First milestone: Saved Jobs inventory
+## Commands
 
-1. Start the Chrome instance already used by the job agent with remote debugging enabled on port 9222.
-2. Sign in to LinkedIn and open **My jobs → Saved jobs** in exactly one tab.
-3. From the repository root, run:
+Start Chrome with remote debugging on port 9222, sign in to LinkedIn and open
+https://www.linkedin.com/jobs-tracker/ in that Chrome profile.
 
-```bash
-npm run easy-apply:v2 -- --scan
-npm run easy-apply:v2 -- --status
-```
+    npm run easy-apply:v2 -- --scan
+    npm run easy-apply:v2 -- --status
+    npm run easy-apply:v2 -- --prepare --limit 1
 
-The scan reads visible Saved Jobs cards and updates only the local V2 queue. It does not open an application, fill a form, upload a CV, or submit anything.
+The scan reads visible Saved Jobs cards and updates only the V2 local queue.
+Preparation opens each selected job detail page to capture and verify its JD,
+then runs the existing CV scripts in an isolated per-job V2 directory.
 
-## Safety and current scope
+## Local prerequisites
 
-- Existing V1 scripts and `application_sessions/universal/` are not modified by V2.
-- Queue records are keyed by the LinkedIn numeric job ID.
-- Queue writes use a temporary file and atomic rename.
-- Every queue record has `submitted: false` unless a future explicit user-confirmation workflow records a submission.
-- This milestone is inventory-only. It does not yet run application workers or concurrent tabs.
-- Do not enable batch processing until the single-job worker is implemented and tested with explicit tab ownership and isolated CV preparation.
+- master_cv.txt and profile.json must exist locally in the repository root.
+- OPENAI_API_KEY must be available to the Node process using the existing local configuration.
+- node_modules must be installed.
+- Chrome must be available through JOB_AGENT_CDP (default http://127.0.0.1:9222).
 
-## Troubleshooting
+Private source files, API keys, generated PDFs and application-session data must never be committed.
 
-- If the scan cannot find exactly one Saved Jobs tab, leave one such tab open and rerun.
-- If no cards are detected, do not alter the selectors blindly; capture the Saved Jobs DOM structure and update the reader deliberately.
-- Queue data is local and separate from V1.
+## Safety
+
+- No V1 source files or application_sessions/universal/ data are changed.
+- Queue records use LinkedIn numeric job IDs and atomic queue writes.
+- JD capture validates job title, company, Easy Apply status and a minimum description length.
+- CV generation requires a passing factual audit.
+- The preparation command does not open an application form, fill fields or submit an application.
+- CAPTCHA, OTP, ambiguous mandatory facts and session expiry require user input.
+- Future application workers must stop before final Submit/Send/confirmation controls.
+- No automated withdrawal or modification of submitted applications.
+- Three-tab concurrency remains disabled until the single-worker flow is tested.
+
+## Current status
+
+Saved Jobs inventory has been run successfully on the user's Jobs Tracker.
+V2 JD capture and isolated CV preparation modules are scaffolded on the feature branch
+and need local integration testing. Run --prepare with --limit 1 first.
