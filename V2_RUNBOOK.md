@@ -2,24 +2,36 @@
 
 ## One-time local setup
 
-1. Pull the feature branch.
-2. Run npm install.
-3. Keep master_cv.txt, profile.json and API credentials in the local repository only.
-4. Ensure pdfinfo and pdftotext are installed (macOS: install Poppler with Homebrew).
+1. Pull the feature branch only after the owner approves the current build.
+2. Run `npm install`.
+3. Keep `master_cv.txt`, `profile.json` and API credentials local; never commit them.
+4. Install Poppler (`pdfinfo` and `pdftotext`); on macOS use `brew install poppler`.
 5. Start the dedicated Chrome profile with CDP port 9222 and sign in to LinkedIn.
 
 ## Daily commands
 
     npm run easy-apply:v2 -- --scan
     npm run easy-apply:v2 -- --status
-    npm run easy-apply:v2 -- --batch\n\nTo prepare and run a single job for a controlled test, use `--prepare --limit 1` followed by `--run-ready --limit 1`.\n    npm run easy-apply:v2 -- --run-ready --limit 1
+    npm run easy-apply:v2 -- --batch
 
-`--run-ready` is the first V2 worker integration. It opens each READY_FOR_REVIEW job, verifies the live job identity, fills only verified profile/compensation facts, uploads the job-specific two-page CV with positive file/UI checks, and advances only intermediate Next/Continue/Review steps. It pauses for unknown mandatory fields and stops at the final review screen. The batch command processes the pending queue sequentially (one worker at a time); final-review handoffs are checkpointed and excluded from repeat batch runs. Do not use it until `--scan` and `--prepare` have been locally validated. It has not yet passed a live end-to-end acceptance run.\n\nTo inspect one application form without filling it:
+For a controlled one-job test:
 
-    npm run easy-apply:v2 -- --inspect-form 4461328533
+    npm run easy-apply:v2 -- --prepare --limit 1
+    npm run easy-apply:v2 -- --run-ready --limit 1
 
-The form inspector opens the selected job's Easy Apply modal and reports visible controls.
-It does not fill fields, upload a CV, advance the form or submit.
+To inspect one application form without filling it:
+
+    npm run easy-apply:v2 -- --inspect-form <jobId>
+
+## Batch behavior
+
+- `--scan` inventories saved jobs by scrolling the LinkedIn Saved Jobs feed and collecting visible cards encountered along the way.
+- `--batch` prepares all eligible pending saved Easy Apply jobs and processes ready applications sequentially (one worker at a time).
+- The worker verifies job ID, title and employer, fills only verified profile/compensation facts, uploads the tailored two-page CV with positive file/UI checks, and advances only intermediate Next/Continue/Review steps.
+- Unknown mandatory fields, CAPTCHA, OTP, session expiry and ambiguous facts pause for user input.
+- Each completed step and resume file identity is checkpointed locally. Jobs already handed off at final review are excluded from repeat batch runs.
+- The user reviews the final page and submits manually. No final Submit, Send or confirmation control is automated.
+- Three-tab concurrency is disabled until a live single-worker end-to-end test passes.
 
 ## Preparation acceptance criteria
 
@@ -40,8 +52,7 @@ It does not fill fields, upload a CV, advance the form or submit.
 
 ## Safety invariants
 
-- V1 remains untouched.
+- V1 and `application_sessions/universal/` remain untouched.
 - No final Submit / Send / confirmation control is clicked.
-- No submitted application is withdrawn or modified.
-- Unknown mandatory facts, CAPTCHA, OTP and session expiry pause for the user.
-- Three-tab concurrency remains disabled pending end-to-end single-worker validation.\n- Never click Submit, Submit application, Send or final confirmation manually through automation; the user reviews and submits.
+- Submitted application records are immutable; no automated withdrawal or modification.
+- Private candidate profile, CV, credentials, generated PDFs and application-session data stay local.
