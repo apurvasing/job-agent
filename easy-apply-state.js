@@ -7,7 +7,33 @@ const ROOT = process.env.JOB_AGENT_V2_ROOT || path.join(__dirname, 'application_
 const QUEUE = path.join(ROOT, 'queue.json');
 const STATUSES = new Set(['PENDING','PREPARING','READY_FOR_REVIEW','NEEDS_INPUT','PAUSED','SKIPPED','FAILED','SUBMITTED']);
 const hash = value => crypto.createHash('sha256').update(String(value)).digest('hex');
-const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+const clean = value => String(value || '').replace(/\\s+/g, ' ').trim();
+// LinkedIn may add/remove legal suffixes between Saved Jobs and job-detail views.
+// These suffixes do not change the employer identity for a stable LinkedIn job ID.
+function normalizeCompanyIdentity(value){
+  return clean(value).toLowerCase().replace(/[.,]/g,' ')
+    .replace(/\\b(incorporated|inc|llc|ltd|limited|corp|corporation|company|co)\\b/g,' ')
+    .replace(/\\s+/g,' ').trim();
+}
+function hasVerifiedPreparedCv(job){
+  const cvRoot=path.join(ROOT,'jobs',String(job.jobId),'cv');
+  const capture=readJson(path.join(cvRoot,'current_job.json'),null);
+  const audit=readJson(path.join(cvRoot,'cv_audit.json'),null);
+  if(!capture||String(capture.jobId)!==String(job.jobId)||
+    clean(capture.title).toLowerCase()!==clean(job.title).toLowerCase()||
+    normalizeCompanyIdentity(capture.company)!==normalizeCompanyIdentity(job.company)||
+    audit?.status!=='PASS') return false;
+  const hasPdf=dir=>{
+    if(!fs.existsSync(dir))return false;
+    for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
+      const full=path.join(dir,entry.name);
+      if(entry.isFile()&&entry.name.toLowerCase().endsWith('.pdf'))return true;
+      if(entry.isDirectory()&&hasPdf(full))return true;
+    }
+    return false;
+  };
+  return hasPdf(path.join(cvRoot,'CV'));
+}
 function ensureRoot(){ fs.mkdirSync(path.join(ROOT,'jobs'), {recursive:true, mode:0o700}); }
 function readJson(file, fallback){
   try { return JSON.parse(fs.readFileSync(file,'utf8')); }
@@ -51,8 +77,11 @@ function upsertSavedJobs(jobs, options={}){
     const jobId = jobKey(source);
     const previous = byId.get(jobId);
     const fingerprint = hash([jobId,clean(source.title).toLowerCase(),clean(source.company).toLowerCase()].join('|'));
-    // LinkedIn tracking parameters, locale paths and trailing slashes are not job identity.
-    const sameIdentity = !!previous && previous.fingerprint === fingerprint;
+    // Fingerprints are versioned implementation details, not identity. Compare the
+    // stable LinkedIn ID plus title and normalized employer (legal suffixes ignored).
+    const sameIdentity = !!previous && previous.jobId === jobId &&
+      clean(previous.title).toLowerCase() === clean(source.title).toLowerCase() &&
+      normalizeCompanyIdentity(previous.company) === normalizeCompanyIdentity(source.company);
     // Keep job-specific capture/CV/checkpoint metadata only when the LinkedIn
     // identity is unchanged. A changed title/company/URL must not reuse stale JD data.
     const record = {
@@ -73,6 +102,19 @@ function upsertSavedJobs(jobs, options={}){
     if(previous && !sameIdentity){
       record.status = 'NEEDS_INPUT';
       record.identityChanged = true;
+    } else if(previous && sameIdentity && previous.identityChanged === true) {
+      // A prior fingerprint-only mismatch can be cleared once the same LinkedIn
+      // ID/title/employer is observed again. Preserve a completed CV only when its
+      // capture, passing factual audit and PDF all independently match this job.
+      delete record.identityChanged;
+      if(record.saved===true && record.easyApply===true && !record.expired && !record.alreadyApplied){
+        record.status = hasVerifiedPreparedCv(record) ? 'READY_FOR_REVIEW' : 'PENDING';
+        delete record.details;
+      } else {
+        record.status = 'SKIPPED';
+        record.details = record.alreadyApplied ? 'LinkedIn card indicates already applied' :
+          record.expired ? 'LinkedIn card indicates job is unavailable' : 'Not marked Easy Apply';
+      }
     }
     if(previous?.submitted === true || previous?.status === 'SUBMITTED') {
       record.status = 'SUBMITTED';
