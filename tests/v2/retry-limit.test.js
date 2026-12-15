@@ -56,7 +56,7 @@ test('one-time preparation retry grant is limited to the verified Modlix record'
   const modlixPath=path.join(root,'jobs','4492573387','job.json');
   const modlixMirror=JSON.parse(fs.readFileSync(modlixPath,'utf8'));
   modlixMirror.fingerprint='legacy-consistent-fingerprint';
-  fs.writeFileSync(modlixPath,JSON.stringify(modlixMirror,null,2)+'\\n');
+  fs.writeFileSync(modlixPath,JSON.stringify(modlixMirror,null,2)+'\n');
   assert.throws(()=>state.grantOnePreparationRetry('4492573387','Comviva'),/restricted to Modlix/);
   const recovered=state.grantOnePreparationRetry('4492573387','Modlix');
   assert.equal(recovered.status,'NEEDS_INPUT');
