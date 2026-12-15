@@ -56,12 +56,22 @@ function inspectEasyApplyDialog(document){
  }
  const {dialog:root,heading,controls,progress}=matches[0];
  const fields=controls.map((e,index)=>{
-  const labelText=tidy([...(e.labels||[])].map(x=>x.innerText).join(' '));
-  const container=e.closest('.fb-dash-form-element,.artdeco-text-input--container,.jobs-easy-apply-form-section__group')||e.parentElement;
+  const container=e.closest('.fb-dash-form-element,.artdeco-text-input--container,.jobs-easy-apply-form-section__group,.jobs-easy-apply-form-section__container,[data-test-form-element]')||e.parentElement;
   const nearbyLabel=container?.querySelector('label');
-  const label=labelText||tidy(e.getAttribute('aria-label'))||tidy(nearbyLabel?.innerText)||tidy(e.getAttribute('placeholder'));
-  const required=e.required||e.getAttribute('aria-required')==='true'||!!(nearbyLabel?.innerText||label).match(/\*/);
-  return {index,label:label.slice(0,120),type:e.type||e.tagName.toLowerCase(),required,hasValue:String(e.value||'').length>0};
+  const labelledBy=tidy((e.getAttribute('aria-labelledby')||'').split(/\s+/)
+    .map(id=>document.getElementById(id)?.innerText||'').filter(Boolean).join(' '));
+  const labelText=tidy([...(e.labels||[])].map(x=>x.innerText).join(' '));
+  const legend=tidy(e.closest('fieldset')?.querySelector('legend')?.innerText);
+  const label=labelText||labelledBy||tidy(e.getAttribute('aria-label'))||
+    tidy(nearbyLabel?.innerText)||legend||tidy(e.getAttribute('placeholder'));
+  const required=e.required||e.getAttribute('aria-required')==='true'||
+    container?.getAttribute('aria-required')==='true'||
+    !!(nearbyLabel?.innerText||label).match(/\*/);
+  const sectionRoot=container?.closest('.jobs-easy-apply-form-section__container,section,[role="group"]');
+  const section=tidy(sectionRoot?.getAttribute('aria-label')||
+    sectionRoot?.querySelector('h2,h3,h4,[role="heading"]')?.innerText);
+  return {index,label:label.slice(0,120),type:e.type||e.tagName.toLowerCase(),required,
+    section:section.slice(0,100),hasValue:String(e.value||'').length>0};
  });
  const buttons=[...root.querySelectorAll('button')].filter(visible).map(b=>tidy(b.getAttribute('aria-label')||b.innerText)).filter(Boolean);
  return {verified:true,heading,fields,buttons,progress:progress.length?`${progress[1]} of ${progress[2]}`:null};
