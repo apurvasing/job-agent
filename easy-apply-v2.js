@@ -15,6 +15,14 @@ async function main(){
     console.log('Only verified Easy Apply records were returned to PENDING. No application forms were opened and no applications were submitted.');
     return;
   }
+  if(args.has('--resume-job')){
+    const jobId=valueAfter('--resume-job');
+    if(!jobId) throw new Error('--resume-job requires a LinkedIn job ID.');
+    const job=state.resumeJob(jobId);
+    console.log('APPLICATION RESUMED FROM VERIFIED CHECKPOINT\\n'+JSON.stringify({jobId:job.jobId,title:job.title,company:job.company,status:job.status},null,2));
+    console.log('The existing LinkedIn application will be reopened; final submission remains manual.');
+    return;
+  }
   if(args.has('--retry-job')){
     const jobId=valueAfter('--retry-job');
     if(!jobId) throw new Error('--retry-job requires a LinkedIn job ID.');
@@ -85,7 +93,7 @@ async function main(){
     });
     return;
   }
-  console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --dashboard | --report csv|json | --recover-identity | --retry-job <jobId> | --prepare --limit N | --run-ready --limit N | --batch | --inspect-form <jobId>');
+  console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --dashboard | --report csv|json | --recover-identity | --resume-job <jobId> | --retry-job <jobId> | --prepare --limit N | --run-ready --limit N | --batch | --inspect-form <jobId>');
   console.log('--batch prepares and processes pending saved Easy Apply jobs sequentially (one worker at a time). It fills only verified fields, uploads the tailored CV and stops at final review; it never submits.');
 }
 main().catch(error=>{console.error('EASY APPLY V2 ERROR:',error.message);process.exitCode=1;});
