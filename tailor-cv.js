@@ -444,7 +444,7 @@ ${masterCV}
   });
   tailored.projects = projects;
   const githubIndex = masterCV.toLowerCase().indexOf('github.com/');
-  if (githubIndex >= 0) tailored.github = masterCV.slice(githubIndex).split(/\\s|\\|/)[0];
+  if (githubIndex >= 0) tailored.github = masterCV.slice(githubIndex).split(String.fromCharCode(10))[0].split('|')[0].trim();
   if (githubMatch) tailored.github = githubMatch[0];
 
   // -----------------------------
