@@ -127,8 +127,11 @@ function retryJob(jobId){
     throw new Error('Only saved, active, not-yet-applied Easy Apply jobs can be retried.');
   if(!/^\d{6,20}$/.test(String(job.jobId))||!clean(job.title)||!clean(job.company))
     throw new Error('Job identity is incomplete; refusing retry.');
+  const attempts=Number(job.retryCount||0);
+  if(attempts>=3)throw new Error('Retry limit reached (3). Resolve the underlying issue before another retry.');
+  job.retryCount=attempts+1;
   job.status='PENDING';
-  job.details='Manually re-queued for a safe preparation retry.';
+  job.details='Manually re-queued for a safe preparation retry (attempt '+job.retryCount+' of 3).';
   delete job.identityChanged;
   job.updatedAt=new Date().toISOString();
   atomicWrite(path.join(ROOT,'jobs',job.jobId,'job.json'),job);
