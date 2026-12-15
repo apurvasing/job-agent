@@ -1,10 +1,10 @@
 'use strict';
 const { chromium } = require('playwright');
 const CDP = process.env.JOB_AGENT_CDP || 'http://127.0.0.1:9222';
-const normalize = value => String(value || '').replace(/\s+/g, ' ').trim();
+const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
 
 async function captureLinkedInJob(job) {
-  if (!/^\d{6,20}$/.test(String(job.jobId || ''))) throw new Error('Verified LinkedIn job ID required.');
+  if (!/^\\d{6,20}$/.test(String(job.jobId || ''))) throw new Error('Verified LinkedIn job ID required.');
   const browser = await chromium.connectOverCDP(CDP);
   let page;
   try {
@@ -13,23 +13,40 @@ async function captureLinkedInJob(job) {
     page = await contexts[0].newPage();
     const url = 'https://www.linkedin.com/jobs/view/' + encodeURIComponent(job.jobId) + '/';
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-    await page.waitForTimeout(1800);
+    // LinkedIn hydrates the job card after DOMContentLoaded; do not sample the page too early.
+    await page.waitForFunction(() => {
+      const selectors = ['h1','[class*="job-title"]','[data-test-job-title]'];
+      return selectors.some(selector => [...document.querySelectorAll(selector)].some(el =>
+        el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && (el.innerText || el.textContent || '').trim()
+      ));
+    }, { timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(700);
     const captured = await page.evaluate(() => {
       const visible = e => !!e && !!e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
-      const tidy = v => String(v || '').replace(/\s+/g, ' ').trim();
-      const title = tidy(document.querySelector('h1')?.innerText);
-      const company = tidy(document.querySelector('.job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name')?.innerText);
+      const tidy = v => String(v || '').replace(/\\s+/g, ' ').trim();
+      const titleSelectors = ['h1','[class*="job-title"]','[data-test-job-title]'];
+      const titleNodes = titleSelectors.flatMap(selector => [...document.querySelectorAll(selector)]).filter(visible);
+      const title = tidy(titleNodes.map(el => el.innerText || el.textContent).find(Boolean) || '');
+      const companyNode = document.querySelector('.job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, [class*="company-name"]');
+      const company = tidy(companyNode?.innerText || '');
       const nodes = ['#job-details','.jobs-description__content','.jobs-box__html-content','[class*="jobs-description"]']
         .map(s => document.querySelector(s)).filter(visible);
       const node = nodes.sort((a,b) => tidy(b.innerText).length - tidy(a.innerText).length)[0];
       const description = tidy(node?.innerText);
-      const body = document.body.innerText.slice(0, 14000);
-      return {title,company,description,easyApply:/easy apply/i.test(body),
+      const body = document.body?.innerText?.slice(0, 1800) || '';
+      return {title,company,description,easyApply:/easy apply/i.test(document.body?.innerText || ''),
         unavailable:/no longer accepting applications|job is no longer available|this job is closed/i.test(body),
-        pageUrl:location.href,descriptionLength:description.length};
+        pageUrl:location.href,pageTitle:document.title,bodyExcerpt:body,descriptionLength:description.length,
+        titleCandidates:titleNodes.map(el=>tidy(el.innerText||el.textContent)).filter(Boolean).slice(0,8)};
     });
+    if (!captured.title) {
+      throw new Error('LinkedIn job title did not load. ' +
+        'Page title: "'+captured.pageTitle+'"; URL: '+captured.pageUrl+
+        '; visible title candidates: '+JSON.stringify(captured.titleCandidates)+
+        '; page excerpt: '+captured.bodyExcerpt.slice(0,700));
+    }
     if (normalize(captured.title).toLowerCase() !== normalize(job.title).toLowerCase())
-      throw new Error('Job title mismatch: expected "'+job.title+'", found "'+captured.title+'".');
+      throw new Error('Job title mismatch: expected "'+job.title+'", found "'+captured.title+'". URL: '+captured.pageUrl);
     const actualCompany = normalize(captured.company).toLowerCase();
     const expectedCompany = normalize(job.company).toLowerCase();
     if (actualCompany && expectedCompany && !actualCompany.includes(expectedCompany) && !expectedCompany.includes(actualCompany))
