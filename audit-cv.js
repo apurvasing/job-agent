@@ -32,6 +32,8 @@ async function main() {
     experience: tailoredCV.experience,
     education: tailoredCV.education,
     certifications: tailoredCV.certifications,
+    projects: tailoredCV.projects,
+    github: tailoredCV.github,
   };
 
   console.log("Auditing candidate-facing CV against master CV...\n");
@@ -100,6 +102,8 @@ STRICT RULES:
    - every experience bullet
    - education
    - certifications
+   - every GitHub project name and description
+   - GitHub profile URL
 
 5. For each questionable claim classify it as:
 
