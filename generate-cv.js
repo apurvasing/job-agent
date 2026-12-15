@@ -37,6 +37,15 @@ function renderExperience(experience = []) {
   }).join("");
 }
 
+function renderProjects(projects = []) {
+  return projects.map(item => `
+    <div class="project-item">
+      <div class="project-name">${esc(item.name)}</div>
+      <div class="project-description">${esc(item.description)}</div>
+    </div>
+  `).join("");
+}
+
 function renderEducation(education = []) {
   return education.map(item => `
     <div class="education-item">
@@ -103,7 +112,9 @@ async function main() {
     coreSkills: cv.coreSkills,
     experience: cv.experience,
     education: cv.education,
-    certifications: cv.certifications
+    certifications: cv.certifications,
+    projects: cv.projects,
+    github: cv.github
   }).toLowerCase();
 
   const prohibited = [
@@ -147,6 +158,12 @@ async function main() {
     ? cv.certifications.join(" | ")
     : String(cv.certifications || "");
 
+  if (!Array.isArray(cv.projects) || cv.projects.length === 0) {
+    throw new Error("GitHub Projects missing. Refusing to generate an incomplete CV.");
+  }
+
+  const github = cv.github || personal.github || "github.com/apurvasing";
+
   const html = `
 <!DOCTYPE html>
 <html>
@@ -189,7 +206,7 @@ async function main() {
     font-size: 8.8pt;
     margin-top: 4px;
     padding-bottom: 6px;
-    border-bottom: 1px solid #555;
+    border-bottom: 2px solid #E87524;
   }
 
   .section {
@@ -200,7 +217,8 @@ async function main() {
     font-size: 10.5pt;
     font-weight: bold;
     text-transform: uppercase;
-    border-bottom: 1px solid #777;
+    color: #D9651B;
+    border-bottom: 1.5px solid #E87524;
     padding-bottom: 2px;
     margin-bottom: 4px;
     letter-spacing: 0.4px;
@@ -254,6 +272,26 @@ async function main() {
   .certifications {
     margin: 0;
   }
+
+  .project-item {
+    margin: 0 0 5px 0;
+    page-break-inside: avoid;
+  }
+
+  .project-name {
+    font-weight: bold;
+    color: #222;
+    margin-bottom: 1px;
+  }
+
+  .project-description {
+    margin-left: 0;
+  }
+
+  .github-link {
+    color: #D9651B;
+    font-weight: bold;
+  }
 </style>
 </head>
 
@@ -266,7 +304,7 @@ async function main() {
   </div>
 
   <div class="contact">
-    ${contactParts.map(esc).join(" | ")}
+    ${contactParts.map(esc).join(" | ")} | <span class="github-link">${esc(github)}</span>
   </div>
 
   <div class="section">
@@ -275,13 +313,13 @@ async function main() {
   </div>
 
   <div class="section">
-    <div class="section-title">Core Skills</div>
-    <p class="skills">${esc(skills)}</p>
+    <div class="section-title">Professional Experience</div>
+    ${renderExperience(cv.experience)}
   </div>
 
   <div class="section">
-    <div class="section-title">Professional Experience</div>
-    ${renderExperience(cv.experience)}
+    <div class="section-title">Product & Technical Skills</div>
+    <p class="skills">${esc(skills)}</p>
   </div>
 
   <div class="section">
@@ -292,6 +330,12 @@ async function main() {
   <div class="section">
     <div class="section-title">Certifications & Internships</div>
     <p class="certifications">${esc(certifications)}</p>
+  </div>
+
+  <div class="section">
+    <div class="section-title">GitHub Projects</div>
+    ${renderProjects(cv.projects)}
+    <p class="github-link">Development: Python bot creation, automation workflows and OpenAI API integration</p>
   </div>
 
 </body>
