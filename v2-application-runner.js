@@ -28,12 +28,84 @@ function compareJobIdentity(saved,live){
   employer:{saved:savedCompany,live:liveCompany,pass:employerPass}
  };
 }
+function extractLiveJobIdentity(){
+ const tidy=value=>String(value||'').replace(/\s+/g,' ').trim();
+ const visible=element=>!!element.getClientRects().length&&
+  getComputedStyle(element).visibility!=='hidden'&&getComputedStyle(element).display!=='none';
+ const collect=(selectors,kind)=>{
+  const result=[];
+  for(const selector of selectors){
+   for(const element of document.querySelectorAll(selector)){
+    const value=tidy(element.innerText||element.textContent||element.getAttribute('content'));
+    if(value)result.push({source:selector,value,visible:visible(element),kind});
+   }
+  }
+  return result;
+ };
+ const titleCandidates=collect([
+  '.job-details-jobs-unified-top-card__job-title',
+  '.jobs-unified-top-card__job-title',
+  '.job-details-jobs-unified-top-card__job-title-link',
+  'main h1',
+  'h1'
+ ],'dom');
+ const companyCandidates=collect([
+  '.job-details-jobs-unified-top-card__company-name',
+  '.jobs-unified-top-card__company-name',
+  '[data-tracking-control-name="public_jobs_topcard-org-name"]'
+ ],'dom');
+ const structured=[];
+ for(const script of document.querySelectorAll('script[type="application/ld+json"]')){
+  try{
+   const parsed=JSON.parse(script.textContent||'null');
+   const entries=Array.isArray(parsed)?parsed:[parsed];
+   const visit=value=>{
+    if(!value||typeof value!=='object')return;
+    if(Array.isArray(value)){value.forEach(visit);return;}
+    const types=Array.isArray(value['@type'])?value['@type']:[value['@type']];
+    if(types.includes('JobPosting')){
+     if(value.title)structured.push({kind:'title',source:'jsonld:JobPosting.title',value:tidy(value.title),visible:null});
+     const organization=value.hiringOrganization;
+     const name=typeof organization==='string'?organization:organization?.name;
+     if(name)structured.push({kind:'company',source:'jsonld:JobPosting.hiringOrganization.name',value:tidy(name),visible:null});
+    }
+    Object.values(value).forEach(visit);
+   };
+   entries.forEach(visit);
+  }catch{}
+ }
+ const meta=(selector,source,kind)=>{
+  const value=tidy(document.querySelector(selector)?.getAttribute('content'));
+  return value?[{kind,source,value,visible:null}]:[];
+ };
+ const titleMeta=[
+  ...meta('meta[property="og:title"]','meta:og:title','title'),
+  ...meta('meta[name="twitter:title"]','meta:twitter:title','title')
+ ];
+ const companyMeta=meta('meta[property="og:site_name"]','meta:og:site_name','company');
+ const pageTitle=tidy(document.title).replace(/\s*[|–—-]\s*LinkedIn\s*$/i,'').trim();
+ if(pageTitle)titleMeta.push({kind:'title',source:'document.title',value:pageTitle,visible:null});
+ return {url:location.href,titleCandidates,companyCandidates,
+  structuredCandidates:structured,titleMetaCandidates:titleMeta,companyMetaCandidates:companyMeta};
+}
+function selectIdentityCandidate(candidates){
+ return (candidates||[]).find(candidate=>candidate.value&&candidate.visible===true)||
+  (candidates||[]).find(candidate=>candidate.value&&candidate.visible===null)||
+  (candidates||[]).find(candidate=>candidate.value)||null;
+}
 async function readLiveJobIdentity(page){
- return page.evaluate(()=>({
-  url:location.href,
-  title:(document.querySelector('h1')?.innerText||'').replace(/\s+/g,' ').trim(),
-  company:(document.querySelector('.job-details-jobs-unified-top-card__company-name,.jobs-unified-top-card__company-name')?.innerText||'').replace(/\s+/g,' ').trim()
- }));
+ const extracted=await page.evaluate(extractLiveJobIdentity);
+ const titleCandidates=[...extracted.titleCandidates,
+  ...extracted.structuredCandidates.filter(x=>x.kind==='title'),
+  ...extracted.titleMetaCandidates];
+ const companyCandidates=[...extracted.companyCandidates,
+  ...extracted.structuredCandidates.filter(x=>x.kind==='company'),
+  ...extracted.companyMetaCandidates];
+ const title=selectIdentityCandidate(titleCandidates);
+ const company=selectIdentityCandidate(companyCandidates);
+ return {...extracted,title:title?.value||'',titleSource:title?.source||null,
+  company:company?.value||'',companySource:company?.source||null,
+  titleCandidates,companyCandidates};
 }
 function atomic(file,value){
  const temp=file+'.'+process.pid+'.tmp';
@@ -128,4 +200,4 @@ async function runReadyApplications(options={}){
   console.log('Safety boundary: no final Submit/Send/confirmation control was clicked.');
  }finally{await browser.close().catch(()=>{});}
 }
-module.exports={runReadyApplications,diagnoseJobIdentity,compareJobIdentity,linkedInJobId,readLiveJobIdentity};
+module.exports={runReadyApplications,diagnoseJobIdentity,compareJobIdentity,linkedInJobId,readLiveJobIdentity,extractLiveJobIdentity,selectIdentityCandidate};
