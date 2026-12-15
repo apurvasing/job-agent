@@ -50,7 +50,7 @@ function appendAudit(event,job,details={}){
   const record={timestamp:new Date().toISOString(),event:String(event).slice(0,60),
     jobId:String(job.jobId),title:clean(job.title).slice(0,160),company:clean(job.company).slice(0,120),
     status:String(job.status||''),reason:clean(details.note||'').slice(0,240)};
-  fs.appendFileSync(path.join(ROOT,'audit.jsonl'),JSON.stringify(record)+'\\n',{mode:0o600});
+  fs.appendFileSync(path.join(ROOT,'audit.jsonl'),JSON.stringify(record)+'\n',{mode:0o600});
 }
 function jobKey(job){
   const id = String(job.jobId || '').match(/^\d{6,20}$/)?.[0];
@@ -267,7 +267,7 @@ function auditEvents(){
   ensureRoot();
   const file=path.join(ROOT,'audit.jsonl');
   if(!fs.existsSync(file))return [];
-  return fs.readFileSync(file,'utf8').split('\\n').filter(Boolean).slice(-5000).map(line=>{
+  return fs.readFileSync(file,'utf8').split('\n').filter(Boolean).slice(-5000).map(line=>{
     try{return JSON.parse(line);}catch{return null;}
   }).filter(Boolean);
 }
