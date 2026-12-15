@@ -100,6 +100,9 @@ async function stepSignature(page){
 }
 async function run(page,base,identity,state,save,prepareForJob){
  if(typeof prepareForJob!=='function')return {status:'blocked',reason:'V2 isolated CV provider is required'};
+ const priorCheckpoint=state.applicationCheckpoint;
+ if(priorCheckpoint && (String(priorCheckpoint.jobId)!==String(identity.marker) || priorCheckpoint.submitted===true))
+  return {status:'blocked',reason:'Existing application checkpoint belongs to another job or is marked submitted'};
  if(!state.jobDescription||state.descriptionHash!==require('node:crypto').createHash('sha256').update(state.jobDescription).digest('hex'))
   return {status:'blocked',reason:'Job description identity/hash not verified'};
  let opened=await modal(page);
