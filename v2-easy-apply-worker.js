@@ -41,10 +41,12 @@ async function scanModal(page){
    const messaging=!!el.closest('.msg-overlay-container,.msg-convo-wrapper') ||
       /(?:^|\s)close your conversation with\b/i.test(text.slice(0,220));
    const hasFields=!!el.querySelector('input,select,textarea,[data-test-form-element],form');
+   const loading=!!el.querySelector('[aria-busy="true"],[role="progressbar"],[class*="loading" i],[class*="spinner" i]') ||
+      /\\bloading\\b|please wait/i.test(text);
    const score=messaging?0:(applicationClass?3:0)+(pageProgress?3:0)+(applyHeading?2:0)+
       ((hasFields||flow.length>0)?1:0)+(finalReview?3:0);
    return {i,score,applicationClass,pageProgress,applyHeading,finalReview,
-     messaging,flow,tag:el.tagName};
+     loading,messaging,flow,tag:el.tagName};
   });
   const eligible=evidence.filter(e=>e.score>=4 && !e.messaging);
   // Prefer smallest nested application dialog when multiple selectors match.
@@ -53,21 +55,24 @@ async function scanModal(page){
   document.querySelectorAll('[data-jobagent-easy-apply-dialog]').forEach(e=>
     e.removeAttribute('data-jobagent-easy-apply-dialog'));
   if(maximal.length===1)nodes[maximal[0].i].setAttribute('data-jobagent-easy-apply-dialog','yes');
-  return {matches:maximal.length,evidence:evidence.map(({i,score,applicationClass,pageProgress,applyHeading,finalReview,messaging,flow})=>
-    ({i,score,applicationClass,pageProgress,applyHeading,finalReview,messaging,flow}))};
+  return {matches:maximal.length,evidence:evidence.map(({i,score,applicationClass,pageProgress,applyHeading,finalReview,loading,messaging,flow})=>
+    ({i,score,applicationClass,pageProgress,applyHeading,finalReview,loading,messaging,flow}))};
  });
  if(scan.matches===1)return {root:page.locator('[data-jobagent-easy-apply-dialog="yes"]')};
  return {reason:scan.matches?'Multiple verified application modals':'No verified Easy Apply modal (messaging dialogs ignored)',diagnostic:scan.evidence};
 }
+const MODAL_REINSPECT_ATTEMPTS=16;
+const MODAL_REINSPECT_INTERVAL_MS=750;
 async function modal(page){
  let found=await scanModal(page);
  if(found.root)return found;
- // LinkedIn can mount the heading before the form controls. Retry briefly
- // instead of clicking Easy Apply a second time into a half-open modal.
- for(let attempt=0;attempt<4;attempt++){
-  const headingOnly=(found.diagnostic||[]).some(x=>x.applyHeading&&!x.messaging);
-  if(!headingOnly)break;
-  await page.waitForTimeout(650);
+ // LinkedIn may mount the dialog shell, heading, spinner, and form controls
+ // in separate render passes. Reinspect the same live dialog for up to 12s;
+ // never click Apply again while a loading/application shell is present.
+ for(let attempt=0;attempt<MODAL_REINSPECT_ATTEMPTS;attempt++){
+  const pending=(found.diagnostic||[]).some(x=>(x.applyHeading||x.loading)&&!x.messaging);
+  if(!pending)break;
+  await page.waitForTimeout(MODAL_REINSPECT_INTERVAL_MS);
   found=await scanModal(page);
   if(found.root)return found;
  }
