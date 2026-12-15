@@ -12,6 +12,8 @@
 
     npm run easy-apply:v2 -- --scan
     npm run easy-apply:v2 -- --status
+    npm run easy-apply:v2 -- --dashboard
+    npm run easy-apply:v2 -- --report csv
     npm run easy-apply:v2 -- --batch
 
 For a controlled one-job test:
@@ -19,7 +21,7 @@ For a controlled one-job test:
     npm run easy-apply:v2 -- --prepare --limit 1
     npm run easy-apply:v2 -- --run-ready --limit 1
 
-To inspect one application form without filling it:
+To resume an interrupted application from a matching local checkpoint:\n\n    npm run easy-apply:v2 -- --resume-job <jobId>\n\nResume is refused if the checkpoint is missing, belongs to another job, is submitted, or has already reached final review.\n\nTo inspect one application form without filling it:
 
     npm run easy-apply:v2 -- --inspect-form <jobId>
 
@@ -29,7 +31,7 @@ To inspect one application form without filling it:
 - `--batch` refreshes that inventory first, then prepares all eligible pending saved Easy Apply jobs and processes ready applications sequentially (one worker at a time).
 - The worker verifies job ID, title and employer, fills only verified profile/compensation facts, uploads the tailored two-page CV with positive file/UI checks, and advances only intermediate Next/Continue/Review steps.
 - Unknown mandatory fields, CAPTCHA, OTP, session expiry and ambiguous facts pause for user input.
-- Each completed step and resume file identity is checkpointed locally. Jobs already handed off at final review are excluded from repeat batch runs.
+- Each completed step and resume file identity is checkpointed locally. Interrupted jobs with a verified checkpoint are marked PAUSED and can be resumed with `--resume-job`; jobs without a checkpoint require a safe preparation retry. Jobs already handed off at final review are excluded from repeat batch runs.
 - The user reviews the final page and submits manually. No final Submit, Send or confirmation control is automated.
 - Three-tab concurrency is disabled until a live single-worker end-to-end test passes.
 
