@@ -1,6 +1,5 @@
 'use strict';
 const {chromium}=require('playwright');
-const {parseSavedJobCard}=require('./saved-jobs-parser');
 const CDP=process.env.JOB_AGENT_CDP || 'http://127.0.0.1:9222';
 
 async function readSavedJobs(){
