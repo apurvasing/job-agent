@@ -93,7 +93,13 @@ function selectIdentityCandidate(candidates){
   (candidates||[]).find(candidate=>candidate.value)||null;
 }
 async function readLiveJobIdentity(page){
- const extracted=await page.evaluate(extractLiveJobIdentity);
+ let extracted=await page.evaluate(extractLiveJobIdentity);
+ // LinkedIn sometimes hydrates the job-details card after the initial document shell.
+ // Wait briefly for a visible job-specific title before using metadata fallbacks.
+ for(let attempt=0;attempt<6&&!extracted.titleCandidates.some(x=>x.value&&x.visible===true);attempt++){
+  await page.waitForTimeout(500);
+  extracted=await page.evaluate(extractLiveJobIdentity);
+ }
  const titleCandidates=[...extracted.titleCandidates,
   ...extracted.structuredCandidates.filter(x=>x.kind==='title'),
   ...extracted.titleMetaCandidates];
@@ -129,7 +135,10 @@ async function diagnoseJobIdentity(jobId){
    await page.waitForTimeout(1200);
    const live=await readLiveJobIdentity(page);
    const checks=compareJobIdentity(saved,live);
-   const result={savedUrl:saved.url,liveUrl:live.url,checks,allPassed:Object.values(checks).every(check=>check.pass)};
+   const result={savedUrl:saved.url,liveUrl:live.url,checks,
+    evidence:{titleSource:live.titleSource,companySource:live.companySource,
+     titleCandidates:live.titleCandidates,companyCandidates:live.companyCandidates},
+    allPassed:Object.values(checks).every(check=>check.pass)};
    console.log('V2 READ-ONLY JOB IDENTITY DIAGNOSTIC\n'+JSON.stringify(result,null,2));
    return result;
   }finally{if(!page.isClosed())await page.close().catch(()=>{});}
