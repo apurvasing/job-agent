@@ -33,12 +33,19 @@ Private source files, API keys, generated PDFs and application-session data must
 - CV generation requires a passing factual audit.
 - The preparation command does not open an application form, fill fields or submit an application.
 - CAPTCHA, OTP, ambiguous mandatory facts and session expiry require user input.
-- Future application workers must stop before final Submit/Send/confirmation controls.
+- The V2 application worker may fill only verified facts, upload the audited CV, and advance intermediate steps; it stops before final Submit/Send/confirmation controls.
+- Sensitive legal/demographic and unknown mandatory screening questions require candidate input.
+- Application checkpoints and resume-upload proof are stored per job in the local V2 workspace.
 - No automated withdrawal or modification of submitted applications.
 - Three-tab concurrency remains disabled until the single-worker flow is tested.
 
-## Current status
+## Development and release status
 
-Saved Jobs inventory has been run successfully on the user's Jobs Tracker.
-V2 JD capture and isolated CV preparation modules are scaffolded on the feature branch
-and need local integration testing. Run --prepare with --limit 1 first.
+The feature branch includes queue/state management, Saved Jobs scanning, JD capture,
+isolated CV tailoring and audit, PDF QA, guarded Easy Apply worker, form inspection,
+question classification, sequential processing, checkpoints, recovery and CI tests.
+
+The remaining release gate is live integration validation in the user's dedicated Chrome
+session. The local queue is not assumed to be synchronized with GitHub changes; reconcile
+it during the Codex integration phase. Do not enable multi-tab concurrency until a
+single-job end-to-end test passes.
