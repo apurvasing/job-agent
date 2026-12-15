@@ -49,6 +49,14 @@ test('one-time preparation retry grant is limited to the verified Modlix record'
     state.updateStatus(job.jobId,'NEEDS_INPUT');
    }
   }
+  // Simulate a consistent historical fingerprint retained by both persisted records.
+  const legacyQueue=state.loadQueue();
+  legacyQueue.jobs.find(job=>job.jobId==='4492573387').fingerprint='legacy-consistent-fingerprint';
+  state.saveQueue(legacyQueue);
+  const modlixPath=path.join(root,'jobs','4492573387','job.json');
+  const modlixMirror=JSON.parse(fs.readFileSync(modlixPath,'utf8'));
+  modlixMirror.fingerprint='legacy-consistent-fingerprint';
+  fs.writeFileSync(modlixPath,JSON.stringify(modlixMirror,null,2)+'\\n');
   assert.throws(()=>state.grantOnePreparationRetry('4492573387','Comviva'),/restricted to Modlix/);
   const recovered=state.grantOnePreparationRetry('4492573387','Modlix');
   assert.equal(recovered.status,'NEEDS_INPUT');
