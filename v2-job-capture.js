@@ -21,7 +21,7 @@ async function captureLinkedInJob(job) {
       ));
     }, { timeout: 15000 }).catch(() => {});
     await page.waitForTimeout(700);
-    const captured = await page.evaluate(() => {
+    const captured = await page.evaluate((expectedCompanyName) => {
       const visible = e => !!e && !!e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
       const tidy = v => String(v || '').replace(/\s+/g, ' ').trim();
       const titleSelectors = ['h1','[class*="job-title"]','[data-test-job-title]'];
@@ -32,7 +32,11 @@ async function captureLinkedInJob(job) {
       if (!title && pageTitleParts.length >= 2 && /linkedin/i.test(pageTitleParts[pageTitleParts.length - 1])) {
         const titleCandidate = pageTitleParts[0];
         const companyCandidate = pageTitleParts[1];
-        if (titleCandidate && companyCandidate && companyCandidate.toLowerCase().includes('xometry')) title = titleCandidate;
+        const compact = value => tidy(value).toLowerCase().replace(/[^a-z0-9]/g, '');
+        const expectedCompany = compact(expectedCompanyName);
+        const pageCompany = compact(companyCandidate);
+        if (titleCandidate && pageCompany && expectedCompany &&
+            (pageCompany.includes(expectedCompany) || expectedCompany.includes(pageCompany))) title = titleCandidate;
       }
       const companyNode = document.querySelector('.job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, [class*="company-name"]');
       const company = tidy(companyNode?.innerText || (pageTitleParts.length >= 2 ? pageTitleParts[1] : ''));
@@ -45,7 +49,7 @@ async function captureLinkedInJob(job) {
         unavailable:/no longer accepting applications|job is no longer available|this job is closed/i.test(body),
         pageUrl:location.href,pageTitle:document.title,bodyExcerpt:body,descriptionLength:description.length,
         titleCandidates:titleNodes.map(el=>tidy(el.innerText||el.textContent)).filter(Boolean).slice(0,8)};
-    });
+    }, job.company);
     if (!captured.title) {
       throw new Error('LinkedIn job title did not load. ' +
         'Page title: "'+captured.pageTitle+'"; URL: '+captured.pageUrl+
