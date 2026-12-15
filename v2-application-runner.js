@@ -15,26 +15,46 @@ function linkedInJobId(rawUrl){
   return url.pathname.match(/\/jobs\/view\/(\d+)(?:\/|$)/)?.[1]||null;
  }catch{return null;}
 }
+const normalizeIdentityText=value=>String(value||'').replace(/\s+/g,' ').trim().toLowerCase();
+function trailingDocumentTitleEmployer(rawTitle){
+ const title=String(rawTitle||'').replace(/\s+/g,' ').trim()
+  .replace(/\s*[|–—-]\s*LinkedIn\s*$/i,'').trim();
+ const separator=title.lastIndexOf('|');
+ if(separator<0)return null;
+ const jobTitle=title.slice(0,separator).trim(),company=title.slice(separator+1).trim();
+ return jobTitle&&company?{jobTitle,company}:null;
+}
 function compareJobIdentity(saved,live){
  const savedId=String(saved.jobId||''),liveId=linkedInJobId(live.url);
- const savedTitle=String(saved.title||''),liveTitle=String(live.title||'');
+ const savedTitle=String(saved.title||''),rawLiveTitle=String(live.title||live.documentTitle||'');
  const savedCompany=String(saved.company||''),liveCompany=String(live.company||'');
- const titlePass=liveTitle.toLowerCase()===savedTitle.toLowerCase();
- const employerPass=!liveCompany||!savedCompany||liveCompany.toLowerCase().includes(savedCompany.toLowerCase())||
-  savedCompany.toLowerCase().includes(liveCompany.toLowerCase());
+ const titleSuffix=trailingDocumentTitleEmployer(live.documentTitle||rawLiveTitle);
+ const normalizedSavedCompany=normalizeIdentityText(savedCompany);
+ const suffixMatchesSaved=!!(titleSuffix&&normalizedSavedCompany&&
+  normalizeIdentityText(titleSuffix.company)===normalizedSavedCompany);
+ let comparedTitle=rawLiveTitle;
+ if(suffixMatchesSaved){
+  const candidateSuffix=trailingDocumentTitleEmployer(rawLiveTitle);
+  if(candidateSuffix&&normalizeIdentityText(candidateSuffix.company)===normalizeIdentityText(savedCompany))comparedTitle=candidateSuffix.jobTitle;
+ }
+ const titlePass=normalizeIdentityText(comparedTitle)===normalizeIdentityText(savedTitle);
+ const normalizedLiveCompany=normalizeIdentityText(liveCompany);
+ const candidateMatchesSaved=!!(normalizedLiveCompany&&normalizedSavedCompany&&
+  (normalizedLiveCompany.includes(normalizedSavedCompany)||normalizedSavedCompany.includes(normalizedLiveCompany)));
+ // A visible/structured company candidate is authoritative when present. Only
+ // use the document-title suffix if no such candidate was found.
+ const employerEvidence=liveCompany?candidateMatchesSaved:suffixMatchesSaved;
+ const employerValue=liveCompany||titleSuffix?.company||'';
+ const employerSource=liveCompany?(live.companySource||'company candidate'):
+  suffixMatchesSaved?'document.title suffix':null;
  return {
   jobId:{saved:savedId,live:liveId,pass:!!savedId&&liveId===savedId},
-  title:{saved:savedTitle,live:liveTitle,pass:titlePass},
-  employer:{saved:savedCompany,live:liveCompany,pass:employerPass}
+  title:{saved:savedTitle,live:comparedTitle,rawLive:rawLiveTitle,pass:titlePass},
+  employer:{saved:savedCompany,live:employerValue,source:employerSource,pass:employerEvidence}
  };
 }
-// Candidate evidence improves diagnosis only; strict identity comparison remains authoritative.
-// Diagnostic employer verification is stricter than the legacy runner compatibility check.
 function compareDiagnosticIdentity(saved,live){
- const checks=compareJobIdentity(saved,live);
- const employerEvidencePass=!!String(saved.company||'').trim()&&
-  !!String(live.company||'').trim()&&checks.employer.pass;
- return {...checks,employer:{...checks.employer,matchPass:checks.employer.pass,pass:employerEvidencePass}};
+ return compareJobIdentity(saved,live);
 }
 function extractLiveJobIdentity(){
  const tidy=value=>String(value||'').replace(/\s+/g,' ').trim();
@@ -89,9 +109,10 @@ function extractLiveJobIdentity(){
   ...meta('meta[property="og:title"]','meta:og:title','title'),
   ...meta('meta[name="twitter:title"]','meta:twitter:title','title')
  ];
- const pageTitle=tidy(document.title).replace(/\s*[|–—-]\s*LinkedIn\s*$/i,'').trim();
+ const rawDocumentTitle=tidy(document.title);
+ const pageTitle=rawDocumentTitle.replace(/\s*[|–—-]\s*LinkedIn\s*$/i,'').trim();
  if(pageTitle)titleMeta.push({kind:'title',source:'document.title',value:pageTitle,visible:null});
- return {url:location.href,titleCandidates,companyCandidates,
+ return {url:location.href,documentTitle:rawDocumentTitle,titleCandidates,companyCandidates,
   structuredCandidates:structured,titleMetaCandidates:titleMeta};
 }
 function selectIdentityCandidate(candidates){

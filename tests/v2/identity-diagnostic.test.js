@@ -103,7 +103,7 @@ test('identity diagnostic exposes candidate sources and retains strict title equ
  assert.match(implementation,/titleCandidates/);
  assert.match(implementation,/titleSource/);
  assert.match(implementation,/companySource/);
- assert.match(implementation,/liveTitle\.toLowerCase\(\)===savedTitle\.toLowerCase\(\)/);
+ assert.match(implementation,/normalizeIdentityText\(comparedTitle\)===normalizeIdentityText\(savedTitle\)/);
  assert.match(implementation,/if\(!identityChecks\.title\.pass\)/);
 });
 
@@ -129,11 +129,69 @@ test('identity extractor does not mistake a generic global heading for the job t
 
 // Regression fixtures above cover selector, metadata, and generic-heading fallbacks.
 
-test('read-only diagnostic requires a live employer value even when runner compatibility rule permits absence',()=>{
+test('identity check requires positive employer evidence when no employer candidate exists',()=>{
  const saved={jobId:'4492573387',title:'Product Manager',company:'Acme Technologies'};
- const missing=runner.compareDiagnosticIdentity(saved,{url:'https://www.linkedin.com/jobs/view/4492573387/',title:'Product Manager',company:''});
- assert.equal(missing.employer.matchPass,true);
+ const missing=runner.compareJobIdentity(saved,{url:'https://www.linkedin.com/jobs/view/4492573387/',title:'Product Manager',company:''});
  assert.equal(missing.employer.pass,false);
  const matched=runner.compareDiagnosticIdentity(saved,{url:'https://www.linkedin.com/jobs/view/4492573387/',title:'Product Manager',company:'Acme Technologies'});
  assert.equal(matched.employer.pass,true);
+});
+
+test('document title suffix verifies the saved employer and is removed before exact title comparison',()=>{
+ const saved={jobId:'4492573387',title:'Product Manager - AI / B2B SaaS/Martech',company:'Modlix'};
+ const checks=runner.compareJobIdentity(saved,{url:'https://www.linkedin.com/jobs/view/4492573387/',
+  title:'Product Manager - AI / B2B SaaS/Martech | Modlix',
+  documentTitle:'Product Manager - AI / B2B SaaS/Martech | Modlix',company:''});
+ assert.deepEqual(checks.title,{saved:saved.title,live:saved.title,rawLive:'Product Manager - AI / B2B SaaS/Martech | Modlix',pass:true});
+ assert.deepEqual(checks.employer,{saved:'Modlix',live:'Modlix',source:'document.title suffix',pass:true});
+});
+
+test('document title suffix parser strips LinkedIn branding before employer extraction',()=>{
+ const saved={jobId:'4492573387',title:'Product Manager',company:'Modlix'};
+ const checks=runner.compareJobIdentity(saved,{url:'https://www.linkedin.com/jobs/view/4492573387/',
+  title:'Product Manager | Modlix',documentTitle:'Product Manager | Modlix | LinkedIn',company:''});
+ assert.equal(checks.title.pass,true);
+ assert.equal(checks.employer.pass,true);
+});
+
+test('wrong document-title employer suffix fails without stripping the suffix',()=>{
+ const saved={jobId:'4492573387',title:'Product Manager - AI / B2B SaaS/Martech',company:'Modlix'};
+ const checks=runner.compareJobIdentity(saved,{url:'https://www.linkedin.com/jobs/view/4492573387/',
+  title:'Product Manager - AI / B2B SaaS/Martech | OtherCo',documentTitle:'Product Manager - AI / B2B SaaS/Martech | OtherCo',company:''});
+ assert.equal(checks.title.pass,false);
+ assert.equal(checks.employer.pass,false);
+});
+
+test('correct employer suffix does not make a wrong title pass',()=>{
+ const saved={jobId:'4492573387',title:'Product Manager - AI / B2B SaaS/Martech',company:'Modlix'};
+ const checks=runner.compareJobIdentity(saved,{url:'https://www.linkedin.com/jobs/view/4492573387/',
+  title:'Senior Product Manager | Modlix',documentTitle:'Senior Product Manager | Modlix',company:''});
+ assert.equal(checks.title.pass,false);
+ assert.equal(checks.employer.pass,true);
+});
+
+test('missing title suffix and company candidate fails employer verification',()=>{
+ const saved={jobId:'4492573387',title:'Product Manager',company:'Modlix'};
+ const checks=runner.compareJobIdentity(saved,{url:'https://www.linkedin.com/jobs/view/4492573387/',
+  title:'Product Manager',documentTitle:'Product Manager',company:''});
+ assert.equal(checks.title.pass,true);
+ assert.equal(checks.employer.pass,false);
+});
+
+test('matching visible company candidate provides employer evidence',()=>{
+ const saved={jobId:'4492573387',title:'Product Manager',company:'Modlix'};
+ const checks=runner.compareJobIdentity(saved,{url:'https://www.linkedin.com/jobs/view/4492573387/',
+  title:'Product Manager',documentTitle:'Product Manager | OtherCo',company:'Modlix'});
+ assert.equal(checks.title.pass,true);
+ assert.equal(checks.employer.pass,true);
+ assert.equal(checks.employer.source,'company candidate');
+});
+
+test('job ID mismatch fails even when title and employer match',()=>{
+ const saved={jobId:'4492573387',title:'Product Manager',company:'Modlix'};
+ const checks=runner.compareJobIdentity(saved,{url:'https://www.linkedin.com/jobs/view/4492573388/',
+  title:'Product Manager',company:'Modlix'});
+ assert.equal(checks.jobId.pass,false);
+ assert.equal(checks.title.pass,true);
+ assert.equal(checks.employer.pass,true);
 });
