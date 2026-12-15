@@ -118,6 +118,43 @@ function recoverIdentityChanges(){
   saveQueue(queue);
   return recovered;
 }
+function grantOnePreparationRetry(jobId, expectedCompany){
+  const id=String(jobId);
+  if(id!=='4492573387'||clean(expectedCompany)!=='Modlix')
+    throw new Error('This one-time recovery is restricted to Modlix job 4492573387.');
+  const queue=loadQueue();
+  const job=queue.jobs.find(item=>item.jobId===id);
+  if(!job) throw new Error('Modlix job 4492573387 is not present in the V2 queue.');
+  if(job.status!=='NEEDS_INPUT') throw new Error('Recovery requires the job to remain in NEEDS_INPUT.');
+  if(Number(job.preparationAttempts)!==3) throw new Error('Recovery requires exactly three recorded preparation attempts.');
+  if(job.submitted===true||job.status==='SUBMITTED') throw new Error('Submitted applications cannot be recovered.');
+  if(job.saved!==true||job.easyApply!==true||job.expired===true||job.alreadyApplied===true)
+    throw new Error('Recovery requires a saved, active, not-yet-applied Easy Apply job.');
+  if(clean(job.company)!=='Modlix'||!clean(job.title)||job.identityChanged===true)
+    throw new Error('Current job identity does not match the approved Modlix recovery.');
+  const expectedFingerprint=hash([id,clean(job.title).toLowerCase(),clean(job.company).toLowerCase()].join('|'));
+  if(job.fingerprint!==expectedFingerprint) throw new Error('Job identity fingerprint is missing or changed.');
+  const mirrorPath=path.join(ROOT,'jobs',id,'job.json');
+  const mirror=readJson(mirrorPath,null);
+  if(!mirror||mirror.jobId!==id||mirror.company!==job.company||mirror.title!==job.title||
+    mirror.status!==job.status||Number(mirror.preparationAttempts)!==3||mirror.fingerprint!==job.fingerprint)
+    throw new Error('Queue and Modlix job record do not agree; refusing one-time recovery.');
+  const previousMirror=fs.readFileSync(mirrorPath,'utf8');
+  const previousQueue=fs.readFileSync(QUEUE,'utf8');
+  job.preparationAttempts=2;
+  job.details='One additional preparation attempt granted by explicit targeted recovery; retry remains capped at three.';
+  job.updatedAt=new Date().toISOString();
+  try{
+    atomicWrite(mirrorPath,job);
+    saveQueue(queue);
+    appendAudit('grant-one-preparation-retry',job,{note:'Approved one-time recovery: preparationAttempts 3 -> 2; status remains NEEDS_INPUT.'});
+  }catch(error){
+    try{fs.writeFileSync(mirrorPath,previousMirror,{mode:0o600});}catch{}
+    try{fs.writeFileSync(QUEUE,previousQueue,{mode:0o600});}catch{}
+    throw error;
+  }
+  return job;
+}
 function retryJob(jobId){
   const queue=loadQueue();
   const job=queue.jobs.find(item=>item.jobId===String(jobId));
@@ -195,4 +232,4 @@ function summary(){
   for(const job of queue.jobs) counts[job.status]=(counts[job.status]||0)+1;
   return {root:ROOT,total:queue.jobs.length,counts,jobs:queue.jobs};
 }
-module.exports={ROOT,STATUSES,loadQueue,saveQueue,upsertSavedJobs,updateStatus,recoverIdentityChanges,retryJob,resumeJob,auditEvents,summary};
+module.exports={ROOT,STATUSES,loadQueue,saveQueue,upsertSavedJobs,updateStatus,recoverIdentityChanges,grantOnePreparationRetry,retryJob,resumeJob,auditEvents,summary};
