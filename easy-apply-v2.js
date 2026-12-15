@@ -10,25 +10,31 @@ async function main(){
     return i>=0?process.argv[i+1]:undefined;
   };
   if(args.has('--recover-identity')){
-    const recovered=state.recoverIdentityChanges();
-    console.log('IDENTITY RECOVERY COMPLETE\\n'+JSON.stringify(recovered,null,2));
-    console.log('Only verified Easy Apply records were returned to PENDING. No application forms were opened and no applications were submitted.');
+    await withBatchLock(async()=>{
+      const recovered=state.recoverIdentityChanges();
+      console.log('IDENTITY RECOVERY COMPLETE\\n'+JSON.stringify(recovered,null,2));
+      console.log('Only verified Easy Apply records were returned to PENDING. No application forms were opened and no applications were submitted.');
+    });
     return;
   }
   if(args.has('--resume-job')){
     const jobId=valueAfter('--resume-job');
     if(!jobId) throw new Error('--resume-job requires a LinkedIn job ID.');
-    const job=state.resumeJob(jobId);
-    console.log('APPLICATION RESUMED FROM VERIFIED CHECKPOINT\\n'+JSON.stringify({jobId:job.jobId,title:job.title,company:job.company,status:job.status},null,2));
-    console.log('The existing LinkedIn application will be reopened; final submission remains manual.');
+    await withBatchLock(async()=>{
+      const job=state.resumeJob(jobId);
+      console.log('APPLICATION RESUMED FROM VERIFIED CHECKPOINT\\n'+JSON.stringify({jobId:job.jobId,title:job.title,company:job.company,status:job.status},null,2));
+      console.log('The existing LinkedIn application will be reopened; final submission remains manual.');
+    });
     return;
   }
   if(args.has('--retry-job')){
     const jobId=valueAfter('--retry-job');
     if(!jobId) throw new Error('--retry-job requires a LinkedIn job ID.');
-    const job=state.retryJob(jobId);
-    console.log('JOB RE-QUEUED FOR PREPARATION\\n'+JSON.stringify({jobId:job.jobId,title:job.title,company:job.company,status:job.status},null,2));
-    console.log('No application forms were opened and no applications were submitted.');
+    await withBatchLock(async()=>{
+      const job=state.retryJob(jobId);
+      console.log('JOB RE-QUEUED FOR PREPARATION\\n'+JSON.stringify({jobId:job.jobId,title:job.title,company:job.company,status:job.status},null,2));
+      console.log('No application forms were opened and no applications were submitted.');
+    });
     return;
   }
   if(args.has('--dashboard') || args.has('--report')){
@@ -61,10 +67,12 @@ async function main(){
   }
   if(args.has('--inspect-form')){
     const jobId=valueAfter('--inspect-form');
-    const {inspectEasyApply}=require('./v2-form-inspector');
-    const result=await inspectEasyApply(jobId);
-    console.log('V2 FORM INSPECTION\\n'+JSON.stringify(result,null,2));
-    console.log('Inspection only: no fields filled and no submission controls clicked.');
+    await withBatchLock(async()=>{
+      const {inspectEasyApply}=require('./v2-form-inspector');
+      const result=await inspectEasyApply(jobId);
+      console.log('V2 FORM INSPECTION\\n'+JSON.stringify(result,null,2));
+      console.log('Inspection only: no fields filled and no submission controls clicked.');
+    });
     return;
   }
   if(args.has('--batch')){
