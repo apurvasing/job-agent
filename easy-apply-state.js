@@ -7,13 +7,13 @@ const ROOT = process.env.JOB_AGENT_V2_ROOT || path.join(__dirname, 'application_
 const QUEUE = path.join(ROOT, 'queue.json');
 const STATUSES = new Set(['PENDING','PREPARING','READY_FOR_REVIEW','NEEDS_INPUT','PAUSED','SKIPPED','FAILED','SUBMITTED']);
 const hash = value => crypto.createHash('sha256').update(String(value)).digest('hex');
-const clean = value => String(value || '').replace(/\\s+/g, ' ').trim();
+const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
 // LinkedIn may add/remove legal suffixes between Saved Jobs and job-detail views.
 // These suffixes do not change the employer identity for a stable LinkedIn job ID.
 function normalizeCompanyIdentity(value){
   return clean(value).toLowerCase().replace(/[.,]/g,' ')
-    .replace(/\\b(incorporated|inc|llc|ltd|limited|corp|corporation|company|co)\\b/g,' ')
-    .replace(/\\s+/g,' ').trim();
+    .replace(/\b(incorporated|inc|llc|ltd|limited|corp|corporation|company|co)\\b/g,' ')
+    .replace(/\s+/g,' ').trim();
 }
 function hasVerifiedPreparedCv(job){
   const cvRoot=path.join(ROOT,'jobs',String(job.jobId),'cv');
