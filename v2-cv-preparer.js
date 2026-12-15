@@ -5,7 +5,7 @@ const cp = require('node:child_process');
 const { inspectPdf } = require('./v2-pdf-quality');
 const crypto = require('node:crypto');
 const PRIVATE_FILES = ['master_cv.txt','profile.json'];
-const CV_PIPELINE_VERSION = '2026-12-15-orange-master-v2';
+const CV_PIPELINE_VERSION = '2026-12-15-orange-master-v3';
 const PIPELINE = ['tailor-cv.js','audit-cv.js','validate-cv.js','generate-cv.js'];
 const safe = value => String(value||'').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_+|_+$/g,'');
 
