@@ -14,7 +14,7 @@ jobs:
           node-version: 22
       - name: Syntax check V2 JavaScript
         run: |
-          for file in easy-apply-state.js easy-apply-v2.js v2-batch-lock.js saved-jobs-reader.js v2-job-capture.js v2-cv-preparer.js v2-prepare-runner.js v2-pdf-quality.js v2-form-inspector.js v2-easy-apply-worker.js v2-application-runner.js tailor-cv.js audit-cv.js validate-cv.js generate-cv.js; do
+          for file in easy-apply-state.js easy-apply-v2.js v2-batch-lock.js saved-jobs-reader.js v2-job-capture.js v2-cv-preparer.js v2-prepare-runner.js v2-pdf-quality.js v2-form-inspector.js v2-easy-apply-worker.js v2-application-runner.js v2-question-policy.js tailor-cv.js audit-cv.js validate-cv.js generate-cv.js; do
             node --check "$file"
           done
       - name: Run V2 tests
