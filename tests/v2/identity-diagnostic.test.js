@@ -126,3 +126,5 @@ test('identity extractor does not mistake a generic global heading for the job t
   assert.equal(title.source,'jsonld:JobPosting.title');
  }finally{await browser.close();}
 });
+
+// Regression fixtures above cover selector, metadata, and generic-heading fallbacks.
