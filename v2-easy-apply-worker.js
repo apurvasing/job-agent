@@ -2,6 +2,7 @@
 // LinkedIn Easy Apply: job-bound, resumable, no final Submit/consent.
 const fs=require('node:fs'),path=require('node:path');
 const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const {classifyQuestion}=require('./v2-question-policy');
 const pause=p=>p.waitForTimeout(550);
 async function humanHandoff(unresolved){
  if(!process.stdin.isTTY)return false;
@@ -261,6 +262,11 @@ async function run(page,base,identity,state,save,prepareForJob){
   for(const f of inputs){
    if(f.type==='file'||f.type==='checkbox'||f.type==='radio'||f.type==='select-one')continue;
    const key=norm(f.label).replace(/\s*\*$/,'');
+   const questionPolicy=classifyQuestion(f.label,f.required);
+   if(questionPolicy.action==='human_required'){
+    unresolved.push('Candidate must answer '+(f.label||'an unlabeled sensitive question'));
+    continue;
+   }
    const val=person[key] ?? verifiedScreeningValue(f.label,f.type);
    if(!val){if(f.required&&!f.value)unresolved.push(f.label||'Unlabelled required field');continue;}
    if(f.value){
@@ -374,7 +380,8 @@ async function run(page,base,identity,state,save,prepareForJob){
   if(!resumeStep && /\\bSubmit application\\b/i.test(text) && !resumeProofValid())
    unresolved.push('Final review blocked: tailored resume upload has no verified job-specific record');
   result.steps.push({step:step+1,filled,unresolved,upload,buttons:labels.map(x=>x.trim()).filter(Boolean).slice(-12)});
-  state.applicationCheckpoint={jobId:identity.marker,step:step+1,stepSignature:await stepSignature(page),resumePdf:prepared.pdf,
+  state.applicationCheckpoint={jobId:identity.marker,step:step+1,stepSignature:await stepSignature(page),
+   questionPolicyVersion:1,screeningPolicy:inputs.map(f=>({label:f.label,required:f.required,...classifyQuestion(f.label,f.required)})),resumePdf:prepared.pdf,
    resumePdfSize:expectedResumeSize,updatedAt:new Date().toISOString(),submitted:false};
   save();
   // Review opens LinkedIn's final confirmation page, but never submits.
