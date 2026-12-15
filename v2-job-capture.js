@@ -28,7 +28,7 @@ async function captureLinkedInJob(job) {
       const titleNodes = titleSelectors.flatMap(selector => [...document.querySelectorAll(selector)]).filter(visible);
       let title = tidy(titleNodes.map(el => el.innerText || el.textContent).find(Boolean) || '');
       // LinkedIn sometimes omits the visible heading but retains the verified title in <title>.
-      const pageTitleParts = tidy(document.title).split(/\\s+\\|\\s+/);
+      const pageTitleParts = tidy(document.title).split(/\s+\|\s+/);
       if (!title && pageTitleParts.length >= 2 && /linkedin/i.test(pageTitleParts[pageTitleParts.length - 1])) {
         const titleCandidate = pageTitleParts[0];
         const companyCandidate = pageTitleParts[1];
