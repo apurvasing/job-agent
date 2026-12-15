@@ -12,7 +12,7 @@ const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
 // These suffixes do not change the employer identity for a stable LinkedIn job ID.
 function normalizeCompanyIdentity(value){
   return clean(value).toLowerCase().replace(/[.,]/g,' ')
-    .replace(/\b(incorporated|inc|llc|ltd|limited|corp|corporation|company|co)\\b/g,' ')
+    .replace(/\b(incorporated|inc|llc|ltd|limited|corp|corporation|company|co)\b/g,' ')
     .replace(/\s+/g,' ').trim();
 }
 function hasVerifiedPreparedCv(job){
