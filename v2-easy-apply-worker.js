@@ -228,8 +228,6 @@ async function run(page,base,identity,state,save,prepareForJob){
   // Only use confirmed facts for explicit short labels.
   if(/^(?:your\s+)?(?:notice|notice period)\??$/.test(l))
    return type==='number'?'0':'0';
-  if(/^(?:your\s+)?ectc\??$/.test(l))
-   return '[REDACTED_COMPENSATION]';
   if(/^(?:your\s+)?ctc\??$/.test(l))
    return '5857000';
   if(/notice period|days? (?:of )?notice|how soon can you join|joining availability|availability to join/i.test(l)){
@@ -249,9 +247,7 @@ async function run(page,base,identity,state,save,prepareForJob){
    if(/lpa|lakh/.test(l))return '[REDACTED_COMPENSATION]';
    return '5857000';
   }
-  if(/\b(expected|desired)\b/.test(l)&&/\b(ctc|compensation|salary|package)\b/.test(l))
-   return /lpa|lakh/.test(l)?'65':'[REDACTED_COMPENSATION]';
-  return null;
+  // Expected compensation is location- and role-dependent; require candidate confirmation.\n  return null;
  }
  // Never auto-answer screening questions/EEO questions from an inferred value.
  let handoffs=0;
