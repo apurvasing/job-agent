@@ -4,6 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const runner=require('../../v2-application-runner');
+const {chromium}=require('playwright');
 const cli=fs.readFileSync(path.join(__dirname,'../../easy-apply-v2.js'),'utf8');
 
 test('identity title comparison preserves case-insensitive exact equality',()=>{
@@ -33,4 +34,75 @@ test('identity diagnostic is a separate read-only CLI path',()=>{
  const diagnostic=implementation.slice(start,end);
  assert.doesNotMatch(diagnostic,/run\(page|updateStatus|atomic\(|prepareIsolatedCV|click\(/);
  assert.match(diagnostic,/page\.close\(\)/);
+});
+
+
+test('identity candidate selection prefers visible job-specific DOM evidence over metadata',()=>{
+ const selected=runner.selectIdentityCandidate([
+  {source:'h1',value:'',visible:false},
+  {source:'job-title-card',value:'Product Manager - AI / B2B SaaS/Martech',visible:true},
+  {source:'jsonld',value:'Stale title',visible:null}
+ ]);
+ assert.equal(selected.source,'job-title-card');
+ assert.equal(selected.value,'Product Manager - AI / B2B SaaS/Martech');
+});
+
+test('identity candidate selection falls back to structured metadata only when DOM title is unavailable',()=>{
+ const selected=runner.selectIdentityCandidate([
+  {source:'h1',value:'',visible:false},
+  {source:'jsonld:JobPosting.title',value:'Product Manager - AI / B2B SaaS/Martech',visible:null},
+  {source:'document.title',value:'Jobs',visible:null}
+ ]);
+ assert.equal(selected.source,'jsonld:JobPosting.title');
+});
+
+test('read-only identity extractor finds job title and employer in LinkedIn top-card selectors when h1 is empty',async()=>{
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.setContent(\`<main>
+   <h1></h1>
+   <div class="job-details-jobs-unified-top-card__job-title">Product Manager - AI / B2B SaaS/Martech</div>
+   <div class="job-details-jobs-unified-top-card__company-name">Acme Technologies</div>
+  </main>\`);
+  const extracted=await page.evaluate(runner.extractLiveJobIdentity);
+  const title=runner.selectIdentityCandidate(extracted.titleCandidates);
+  const company=runner.selectIdentityCandidate(extracted.companyCandidates);
+  assert.equal(title.value,'Product Manager - AI / B2B SaaS/Martech');
+  assert.equal(title.source,'.job-details-jobs-unified-top-card__job-title');
+  assert.equal(company.value,'Acme Technologies');
+ }finally{await browser.close();}
+});
+
+test('read-only identity extractor uses JobPosting metadata when visible title selectors are empty',async()=>{
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.setContent(\`<h1></h1>
+   <script type="application/ld+json">
+    {"@context":"https://schema.org","@type":"JobPosting","title":"Product Manager - AI / B2B SaaS/Martech","hiringOrganization":{"@type":"Organization","name":"Acme Technologies"}}
+   </script>\`);
+  const extracted=await page.evaluate(runner.extractLiveJobIdentity);
+  const title=runner.selectIdentityCandidate([
+   ...extracted.titleCandidates,
+   ...extracted.structuredCandidates.filter(x=>x.kind==='title'),
+   ...extracted.titleMetaCandidates
+  ]);
+  const company=runner.selectIdentityCandidate([
+   ...extracted.companyCandidates,
+   ...extracted.structuredCandidates.filter(x=>x.kind==='company')
+  ]);
+  assert.equal(title.value,'Product Manager - AI / B2B SaaS/Martech');
+  assert.equal(title.source,'jsonld:JobPosting.title');
+  assert.equal(company.value,'Acme Technologies');
+ }finally{await browser.close();}
+});
+
+test('identity diagnostic exposes candidate sources and retains strict title equality',()=>{
+ const implementation=fs.readFileSync(path.join(__dirname,'../../v2-application-runner.js'),'utf8');
+ assert.match(implementation,/titleCandidates/);
+ assert.match(implementation,/titleSource/);
+ assert.match(implementation,/companySource/);
+ assert.match(implementation,/liveTitle\\.toLowerCase\\(\\)===savedTitle\\.toLowerCase\\(\\)/);
+ assert.match(implementation,/if\\(!identityChecks\\.title\\.pass\\)/);
 });
