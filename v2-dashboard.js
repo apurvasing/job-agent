@@ -51,4 +51,8 @@ function renderText(data){
  ].filter(Boolean).join(' '));
  return lines.join('\n');
 }
-module.exports={dashboard,toCsv,renderText};
+function auditCsv(events){
+ const columns=['timestamp','event','jobId','title','company','status','reason'];
+ return [columns.join(','),...events.map(row=>columns.map(key=>csvEscape(row[key])).join(','))].join('\\n');
+}
+module.exports={dashboard,toCsv,auditCsv,renderText};
