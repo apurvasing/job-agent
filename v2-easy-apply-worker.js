@@ -42,7 +42,7 @@ async function scanModal(page){
       /(?:^|\s)close your conversation with\b/i.test(text.slice(0,220));
    const hasFields=!!el.querySelector('input,select,textarea,[data-test-form-element],form');
    const loading=!!el.querySelector('[aria-busy="true"],[role="progressbar"],[class*="loading" i],[class*="spinner" i]') ||
-      /\\bloading\\b|please wait/i.test(text);
+      /\bloading\b|please wait/i.test(text);
    const score=messaging?0:(applicationClass?3:0)+(pageProgress?3:0)+(applyHeading?2:0)+
       ((hasFields||flow.length>0)?1:0)+(finalReview?3:0);
    return {i,score,applicationClass,pageProgress,applyHeading,finalReview,
