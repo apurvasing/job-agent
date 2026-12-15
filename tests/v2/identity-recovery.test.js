@@ -27,7 +27,7 @@ test('explicit recovery returns eligible Easy Apply jobs to PENDING and others t
  for(const job of q.jobs){job.status='NEEDS_INPUT';job.identityChanged=true;}
  state.saveQueue(q);
  const recovered=state.recoverIdentityChanges();
- assert.equal(recovered.length,2);
+ assert.equal(recovered.length,3); // includes the eligible job created by the preceding test
  const jobs=state.loadQueue().jobs;
  assert.equal(jobs.find(j=>j.jobId==='98765432101235').status,'PENDING');
  assert.equal(jobs.find(j=>j.jobId==='98765432101236').status,'SKIPPED');
