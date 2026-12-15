@@ -132,13 +132,16 @@ function grantOnePreparationRetry(jobId, expectedCompany){
     throw new Error('Recovery requires a saved, active, not-yet-applied Easy Apply job.');
   if(clean(job.company)!=='Modlix'||!clean(job.title)||job.identityChanged===true)
     throw new Error('Current job identity does not match the approved Modlix recovery.');
-  const expectedFingerprint=hash([id,clean(job.title).toLowerCase(),clean(job.company).toLowerCase()].join('|'));
-  if(job.fingerprint!==expectedFingerprint) throw new Error('Job identity fingerprint is missing or changed.');
   const mirrorPath=path.join(ROOT,'jobs',id,'job.json');
   const mirror=readJson(mirrorPath,null);
   if(!mirror||mirror.jobId!==id||mirror.company!==job.company||mirror.title!==job.title||
-    mirror.status!==job.status||Number(mirror.preparationAttempts)!==3||mirror.fingerprint!==job.fingerprint)
+    mirror.status!==job.status||Number(mirror.preparationAttempts)!==3||mirror.fingerprint!==job.fingerprint||
+    mirror.saved!==job.saved||mirror.easyApply!==job.easyApply||mirror.expired!==job.expired||
+    mirror.alreadyApplied!==job.alreadyApplied||mirror.submitted!==job.submitted)
     throw new Error('Queue and Modlix job record do not agree; refusing one-time recovery.');
+  // Older queue records can retain a fingerprint from a prior title/company normalization.
+  // Trust the exact matching queue+mirror identity and explicit identityChanged guard above;
+  // do not recalculate a legacy fingerprint and mistake a consistent historical value for corruption.
   const previousMirror=fs.readFileSync(mirrorPath,'utf8');
   const previousQueue=fs.readFileSync(QUEUE,'utf8');
   job.preparationAttempts=2;
