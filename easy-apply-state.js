@@ -128,6 +128,28 @@ function retryJob(jobId){
   saveQueue(queue);
   return job;
 }
+function resumeJob(jobId){
+  const queue=loadQueue(),job=queue.jobs.find(item=>item.jobId===String(jobId));
+  if(!job)throw new Error('Job is not present in the V2 queue.');
+  if(job.submitted===true||job.status==='SUBMITTED')throw new Error('Submitted applications cannot be resumed.');
+  if(!['PAUSED','NEEDS_INPUT','FAILED','READY_FOR_REVIEW'].includes(job.status))
+    throw new Error('Only paused, interrupted or review-ready applications can be resumed.');
+  if(job.saved!==true||job.easyApply!==true||job.expired===true||job.alreadyApplied===true)
+    throw new Error('Only saved, active, not-yet-applied Easy Apply jobs can be resumed.');
+  const checkpoint=path.join(ROOT,'jobs',job.jobId,'worker-state.json');
+  const worker=readJson(checkpoint,null);
+  const cp=worker?.applicationCheckpoint;
+  if(!cp||String(cp.jobId)!==String(job.jobId)||cp.submitted===true)
+    throw new Error('No matching, safe application checkpoint exists; use --prepare instead.');
+  if(cp.finalReviewReached===true)
+    throw new Error('This job is already at final review. Inspect it and submit manually; do not resume automation.');
+  job.status='READY_FOR_REVIEW';
+  job.details='Manually resumed from verified application checkpoint; final submission remains manual.';
+  job.updatedAt=new Date().toISOString();
+  atomicWrite(path.join(ROOT,'jobs',job.jobId,'job.json'),job);
+  saveQueue(queue);
+  return job;
+}
 function updateStatus(jobId,status,details={}){
   if(!STATUSES.has(status)) throw new Error('Unsupported V2 status: '+status);
   const queue=loadQueue(), job=queue.jobs.find(item=>item.jobId===String(jobId));
@@ -150,4 +172,4 @@ function summary(){
   for(const job of queue.jobs) counts[job.status]=(counts[job.status]||0)+1;
   return {root:ROOT,total:queue.jobs.length,counts,jobs:queue.jobs};
 }
-module.exports={ROOT,STATUSES,loadQueue,saveQueue,upsertSavedJobs,updateStatus,recoverIdentityChanges,retryJob,summary};
+module.exports={ROOT,STATUSES,loadQueue,saveQueue,upsertSavedJobs,updateStatus,recoverIdentityChanges,retryJob,resumeJob,summary};
