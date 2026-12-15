@@ -133,6 +133,7 @@ function retryJob(jobId){
   job.updatedAt=new Date().toISOString();
   atomicWrite(path.join(ROOT,'jobs',job.jobId,'job.json'),job);
   saveQueue(queue);
+  appendAudit('retry',job,{note:job.details});
   return job;
 }
 function resumeJob(jobId){
@@ -155,6 +156,7 @@ function resumeJob(jobId){
   job.updatedAt=new Date().toISOString();
   atomicWrite(path.join(ROOT,'jobs',job.jobId,'job.json'),job);
   saveQueue(queue);
+  appendAudit('resume',job,{note:job.details});
   return job;
 }
 function updateStatus(jobId,status,details={}){
@@ -171,6 +173,7 @@ function updateStatus(jobId,status,details={}){
   job.details=details.note ? String(details.note).slice(0,300) : job.details;
   atomicWrite(path.join(ROOT,'jobs',job.jobId,'job.json'),job);
   saveQueue(queue);
+  appendAudit('status-change',job,details);
   return job;
 }
 function auditEvents(){
