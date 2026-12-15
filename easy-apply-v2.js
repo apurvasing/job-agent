@@ -9,6 +9,12 @@ async function main(){
     const i=process.argv.indexOf(flag);
     return i>=0?process.argv[i+1]:undefined;
   };
+  if(args.has('--recover-identity')){
+    const recovered=state.recoverIdentityChanges();
+    console.log('IDENTITY RECOVERY COMPLETE\\n'+JSON.stringify(recovered,null,2));
+    console.log('Only verified Easy Apply records were returned to PENDING. No application forms were opened and no applications were submitted.');
+    return;
+  }
   if(args.has('--status')){
     const report=state.summary();
     console.log('EASY APPLY V2 STATUS');
@@ -63,7 +69,7 @@ async function main(){
     });
     return;
   }
-  console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --prepare --limit N | --run-ready --limit N | --batch | --inspect-form <jobId>');
+  console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --recover-identity | --prepare --limit N | --run-ready --limit N | --batch | --inspect-form <jobId>');
   console.log('--batch prepares and processes pending saved Easy Apply jobs sequentially (one worker at a time). It fills only verified fields, uploads the tailored CV and stops at final review; it never submits.');
 }
 main().catch(error=>{console.error('EASY APPLY V2 ERROR:',error.message);process.exitCode=1;});
