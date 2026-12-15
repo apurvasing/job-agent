@@ -57,6 +57,14 @@ if (!Array.isArray(cv.certifications)) {
   fail("Certifications section missing.");
 }
 
+if (!Array.isArray(cv.projects)) {
+  fail("GitHub Projects section missing. Master CV projects must never be dropped.");
+}
+
+if (!cv.projects.length) {
+  fail("GitHub Projects section is empty.");
+}
+
 pass("CV structure valid");
 
 // --------------------------------------------------
@@ -114,6 +122,66 @@ pass("Education verified against master CV");
 pass("Certifications verified against master CV");
 
 // --------------------------------------------------
+// 3A. Master CV completeness gate
+// --------------------------------------------------
+
+const requiredEmployers = [
+  "Junglee Games",
+  "Amadeus (Outpayce)",
+  "SpiceJet Airlines (SpiceTech)",
+  "Bare Anatomy (Onesto Labs)",
+  "ezkarma (formerly Zenten)",
+  "Pandora IT Solutions"
+];
+
+const tailoredExperienceText = JSON.stringify(cv.experience).toLowerCase();
+const missingEmployers = requiredEmployers.filter(name =>
+  !master.toLowerCase().includes(name.toLowerCase()) ||
+  !tailoredExperienceText.includes(name.toLowerCase())
+);
+if (missingEmployers.length) {
+  fail("Master experience coverage incomplete. Missing employers: " + missingEmployers.join(", "));
+}
+
+const requiredProjects = [
+  "Relevant Job Finder",
+  "Data Extraction & Analytics",
+  "Form Filler Bots"
+];
+const projectText = JSON.stringify(cv.projects).toLowerCase();
+const missingProjects = requiredProjects.filter(name =>
+  !master.toLowerCase().includes(name.toLowerCase()) ||
+  !projectText.includes(name.toLowerCase())
+);
+if (missingProjects.length) {
+  fail("GitHub Projects coverage incomplete. Missing: " + missingProjects.join(", "));
+}
+
+const requiredCertifications = [
+  "Duke University Product Management",
+  "Google Analytics",
+  "Google Digital Marketing",
+  "Six Sigma Yellow Belt"
+];
+const certificationText = JSON.stringify(cv.certifications).toLowerCase();
+const missingCertifications = requiredCertifications.filter(name =>
+  master.toLowerCase().includes(name.toLowerCase()) &&
+  !certificationText.includes(name.toLowerCase())
+);
+if (missingCertifications.length) {
+  fail("Master certifications omitted: " + missingCertifications.join(", "));
+}
+
+if (!String(cv.github || "").includes("github.com/apurvasing")) {
+  fail("GitHub profile link missing from tailored CV.");
+}
+
+pass("All six master employers retained");
+pass("All three GitHub projects retained");
+pass("All master certifications retained");
+pass("GitHub profile link retained");
+
+// --------------------------------------------------
 // 4. Candidate-facing text
 // --------------------------------------------------
 
@@ -123,7 +191,9 @@ const candidateFacing = {
   coreSkills: cv.coreSkills || [],
   experience: cv.experience,
   education: cv.education,
-  certifications: cv.certifications
+  certifications: cv.certifications,
+  projects: cv.projects,
+  github: cv.github
 };
 
 const candidateText = JSON.stringify(candidateFacing).toLowerCase();
