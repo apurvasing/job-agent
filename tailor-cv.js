@@ -425,7 +425,7 @@ ${masterCV}
     "Data Extraction & Analytics",
     "Form Filler Bots"
   ];
-  const masterLines = masterCV.split(/\\r?\\n/).map(line => line.trim());
+  const masterLines = masterCV.split(String.fromCharCode(10)).map(line => line.trim());
   const projectStart = masterLines.findIndex(line => line.toUpperCase() === "GITHUB PROJECTS");
   if (projectStart < 0) {
     throw new Error("GITHUB PROJECTS section missing from master_cv.txt");
@@ -443,7 +443,8 @@ ${masterCV}
     return { name, description };
   });
   tailored.projects = projects;
-  const githubMatch = masterCV.match(/https?:\\/\\/github\\.com\\/[^\\s|]+|github\\.com\\/[^\\s|]+/i);
+  const githubIndex = masterCV.toLowerCase().indexOf('github.com/');
+  if (githubIndex >= 0) tailored.github = masterCV.slice(githubIndex).split(/\\s|\\|/)[0];
   if (githubMatch) tailored.github = githubMatch[0];
 
   // -----------------------------
