@@ -99,7 +99,7 @@ async function readLiveJobIdentity(page){
   ...extracted.titleMetaCandidates];
  const companyCandidates=[...extracted.companyCandidates,
   ...extracted.structuredCandidates.filter(x=>x.kind==='company'),
-  ...extracted.companyMetaCandidates];
+  ];
  const title=selectIdentityCandidate(titleCandidates);
  const company=selectIdentityCandidate(companyCandidates);
  return {...extracted,title:title?.value||'',titleSource:title?.source||null,
