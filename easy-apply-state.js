@@ -103,17 +103,17 @@ function upsertSavedJobs(jobs, options={}){
       record.status = 'NEEDS_INPUT';
       record.identityChanged = true;
     } else if(previous && sameIdentity && previous.identityChanged === true) {
-      // A prior fingerprint-only mismatch can be cleared once the same LinkedIn
-      // ID/title/employer is observed again. Preserve a completed CV only when its
-      // capture, passing factual audit and PDF all independently match this job.
-      delete record.identityChanged;
-      if(record.saved===true && record.easyApply===true && !record.expired && !record.alreadyApplied){
-        record.status = hasVerifiedPreparedCv(record) ? 'READY_FOR_REVIEW' : 'PENDING';
+      // Clear a prior mismatch only when an independently captured job record,
+      // passing factual audit and generated PDF all match this exact LinkedIn job.
+      // Without that evidence, keep the record blocked for explicit review.
+      if(hasVerifiedPreparedCv(record)){
+        delete record.identityChanged;
+        record.status = 'READY_FOR_REVIEW';
         delete record.details;
       } else {
-        record.status = 'SKIPPED';
-        record.details = record.alreadyApplied ? 'LinkedIn card indicates already applied' :
-          record.expired ? 'LinkedIn card indicates job is unavailable' : 'Not marked Easy Apply';
+        record.status = 'NEEDS_INPUT';
+        record.identityChanged = true;
+        record.details = 'Identity recovery requires a matching captured job, passing CV audit and generated PDF; explicit review required.';
       }
     }
     if(previous?.submitted === true || previous?.status === 'SUBMITTED') {
