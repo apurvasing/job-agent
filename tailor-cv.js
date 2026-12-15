@@ -86,10 +86,22 @@ candidate has that experience.
 DO NOT add it.
 
 5. You MAY:
-   - rewrite existing experience
-   - reorder bullets
+   - rewrite existing experience without changing meaning
+   - reorder bullets within a role
    - prioritize relevant experience
-   - shorten irrelevant content
+   - shorten wording, but NEVER remove a source achievement or responsibility
+   - tailor the headline, profile and skills to the JD while preserving factual scope
+
+5A. MASTER-CV PRESERVATION IS MANDATORY:
+   - Retain EVERY employer and role from the MASTER CV.
+   - Retain EVERY experience bullet/achievement; wording may be tightened but
+     the underlying responsibility, technology and outcome must remain.
+   - Retain ALL education, certifications and internships.
+   - Retain ALL entries under GITHUB PROJECTS, including project name and
+     description. Never omit this section for relevance or space.
+   - Retain the GitHub profile link when present.
+   - Do not create a shorter CV by deleting source content. The PDF renderer
+     may use two or more pages to fit the complete content.
    - use JD terminology ONLY when it accurately describes experience
      already present in the MASTER CV
    - improve ATS keyword alignment without changing factual meaning
@@ -313,6 +325,13 @@ Use exactly this structure:
     }
   ],
   "certifications": [],
+  "projects": [
+    {
+      "name": "",
+      "description": ""
+    }
+  ],
+  "github": "",
   "atsKeywordsUsed": [],
   "atsAlignmentScore": 0,
   "atsGapAnalysis": [],
@@ -327,6 +346,10 @@ Target a score ABOVE 90.
 Do not inflate the score to satisfy the target. If factual unsupported
 requirements prevent a score above 90, return the lower truthful estimate
 and identify the reasons in "atsGapAnalysis".
+
+The "projects" array must contain every project listed in the MASTER CV's
+GITHUB PROJECTS section, preserving each project name and factual description.
+The "github" field must preserve the GitHub URL from the MASTER CV if present.
 
 The ATS score, gap analysis, ATS keywords and unsupportedJDRequirements
 are INTERNAL AUDIT DATA ONLY and must not be incorporated into the
