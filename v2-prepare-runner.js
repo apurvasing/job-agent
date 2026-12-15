@@ -13,7 +13,8 @@ async function preparePending(options={}) {
   // A failed deterministic CV validation is a pipeline defect, not missing candidate input.
   // Retry these automatically after a code fix; keep all other NEEDS_INPUT cases on hold.
   for(const retryable of current.filter(j=>j.status==='NEEDS_INPUT' &&
-    j.identityChanged!==true && /^validate-cv\\.js failed:/i.test(String(j.details||'')) &&
+    j.identityChanged!==true &&
+    /^(validate-cv\\.js failed:|tailor-cv\\.js failed:.*GITHUB PROJECTS section missing)/is.test(String(j.details||'')) &&
     j.saved===true && j.easyApply===true && !j.expired && !j.alreadyApplied && j.submitted!==true)) {
     state.updateStatus(retryable.jobId,'PENDING',{note:'Automatically retrying prior CV validation failure after pipeline update.'});
     console.log('Automatically re-queued recoverable CV validation failure:',retryable.jobId);
