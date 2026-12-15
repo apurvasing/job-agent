@@ -128,3 +128,12 @@ test('identity extractor does not mistake a generic global heading for the job t
 });
 
 // Regression fixtures above cover selector, metadata, and generic-heading fallbacks.
+
+test('read-only diagnostic requires a live employer value even when runner compatibility rule permits absence',()=>{
+ const saved={jobId:'4492573387',title:'Product Manager',company:'Acme Technologies'};
+ const missing=runner.compareDiagnosticIdentity(saved,{url:'https://www.linkedin.com/jobs/view/4492573387/',title:'Product Manager',company:''});
+ assert.equal(missing.employer.matchPass,true);
+ assert.equal(missing.employer.pass,false);
+ const matched=runner.compareDiagnosticIdentity(saved,{url:'https://www.linkedin.com/jobs/view/4492573387/',title:'Product Manager',company:'Acme Technologies'});
+ assert.equal(matched.employer.pass,true);
+});
