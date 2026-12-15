@@ -61,6 +61,11 @@ test('a real title or employer change still enters NEEDS_INPUT',()=>{
   const changed=state.upsertSavedJobs([{...job,title:'Senior Product Manager'}]).jobs[0];
   assert.equal(changed.status,'NEEDS_INPUT');
   assert.equal(changed.identityChanged,true);
+  // A repeated scan cannot clear a real identity change without a matching
+  // captured job, passing factual audit and generated PDF.
+  const repeated=state.upsertSavedJobs([{...job,title:'Senior Product Manager'}]).jobs[0];
+  assert.equal(repeated.status,'NEEDS_INPUT');
+  assert.equal(repeated.identityChanged,true);
  }finally{
   if(previous===undefined)delete process.env.JOB_AGENT_V2_ROOT;else process.env.JOB_AGENT_V2_ROOT=previous;
   fs.rmSync(root,{recursive:true,force:true});
