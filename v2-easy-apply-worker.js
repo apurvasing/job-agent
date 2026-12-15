@@ -81,14 +81,26 @@ async function modal(page){
 async function fields(root){
  return root.evaluate(el=>{
   const vis=e=>!!e.getClientRects().length;
-  const info=e=>{
-   const labels=[...(e.labels||[])].map(x=>(x.innerText||'').trim()).filter(Boolean);
-   return labels[0]||e.getAttribute('aria-label')||e.closest('.fb-dash-form-element')?.querySelector('label')?.innerText||'';
-  };
+  const tidy=s=>String(s||'').replace(/\s+/g,' ').trim();
   const inputs=[...el.querySelectorAll('input,select,textarea')].filter(vis).filter(e=>e.type!=='hidden');
   inputs.forEach((e,i)=>e.setAttribute('data-jobagent-linkedin-field',String(i)));
-  return inputs.map((e,i)=>({i,label:info(e).replace(/\s+/g,' ').trim(),type:e.type||e.tagName.toLowerCase(),
-    value:String(e.value||'').slice(0,90),required:e.required||e.getAttribute('aria-required')==='true'}));
+  return inputs.map((e,i)=>{
+   const container=e.closest('.fb-dash-form-element,.artdeco-text-input--container,.jobs-easy-apply-form-section__group,.jobs-easy-apply-form-section__container,[data-test-form-element]')||e.parentElement;
+   const nearbyLabel=container?.querySelector('label');
+   const labelledBy=tidy((e.getAttribute('aria-labelledby')||'').split(/\s+/)
+    .map(id=>el.ownerDocument.getElementById(id)?.innerText||'').filter(Boolean).join(' '));
+   const labelText=tidy([...(e.labels||[])].map(x=>x.innerText).join(' '));
+   const legend=tidy(e.closest('fieldset')?.querySelector('legend')?.innerText);
+   const label=labelText||labelledBy||tidy(e.getAttribute('aria-label'))||
+    tidy(nearbyLabel?.innerText)||legend||tidy(e.getAttribute('placeholder'));
+   const required=e.required||e.getAttribute('aria-required')==='true'||
+    container?.getAttribute('aria-required')==='true'||!!label.match(/\*/);
+   const sectionRoot=container?.closest('.jobs-easy-apply-form-section__container,section,[role="group"]');
+   const section=tidy(sectionRoot?.getAttribute('aria-label')||
+    sectionRoot?.querySelector('h2,h3,h4,[role="heading"]')?.innerText);
+   return {i,label,type:e.type||e.tagName.toLowerCase(),value:String(e.value||'').slice(0,90),
+    required,section:section.slice(0,100)};
+  });
  });
 }
 async function stepSignature(page){
