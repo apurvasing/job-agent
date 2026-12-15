@@ -62,7 +62,12 @@ async function runReadyApplications(options={}){
      save();
      state.updateStatus(job.jobId,'READY_FOR_REVIEW',{note:'LinkedIn final review reached. User must inspect and submit manually.'});
     }else{
-     state.updateStatus(job.jobId,'NEEDS_INPUT',{note:String(note).slice(0,260)});
+     const hasCheckpoint=!!(liveState.applicationCheckpoint &&
+       liveState.applicationCheckpoint.jobId===job.jobId &&
+       liveState.applicationCheckpoint.submitted!==true);
+     state.updateStatus(job.jobId,hasCheckpoint?'PAUSED':'NEEDS_INPUT',{
+      note:String(note).slice(0,260)
+     });
     }
     results.push({jobId:job.jobId,title:job.title,company:job.company,...result,submitted:false});
    }catch(error){
