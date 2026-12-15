@@ -3,118 +3,17 @@
 const fs=require('node:fs'),path=require('node:path');
 const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const {classifyQuestion}=require('./v2-question-policy');
+const linkedinUI=require('./linkedin-easy-apply-shared');
 const pause=p=>p.waitForTimeout(550);
-async function humanHandoff(unresolved){
- if(!process.stdin.isTTY)return false;
- const readline=require('node:readline/promises');
- const rl=readline.createInterface({input:process.stdin,output:process.stdout});
- try{
-  console.log('\\nHUMAN HANDOFF — fill these fields in Chrome:',JSON.stringify(unresolved));
-  const answer=await rl.question('After filling the fields, press ENTER to resume (type stop to quit): ');
-  return !/^(stop|quit|exit)$/i.test(answer.trim());
- }finally{rl.close();}
-}
-async function scanModal(page){
- // A LinkedIn messaging overlay may be the only [role=dialog].
- // Prefer a unique application-root structure, including resumed steps
- // where "Apply to ..." no longer appears in the heading.
- const scan=await page.evaluate(()=>{
-  const visible=e=>!!e.getClientRects().length &&
-    getComputedStyle(e).visibility!=='hidden';
-  const tidy=s=>String(s||'').replace(/\s+/g,' ').trim();
-  const selector='dialog[open],[role="dialog"],.jobs-easy-apply-modal';
-  const nodes=[...document.querySelectorAll(selector)].filter(visible);
-  const evidence=nodes.map((el,i)=>{
-   const text=tidy(el.innerText);
-   const headings=[...el.querySelectorAll('h1,h2,h3,[role="heading"]')]
-     .map(h=>tidy(h.innerText));
-   const flow=[...el.querySelectorAll('button')].filter(visible)
-     .map(b=>tidy(b.innerText||b.getAttribute('aria-label')))
-     .filter(x=>/^(Next|Continue|Review|Submit application)$/i.test(x));
-   const applicationClass=el.matches('.jobs-easy-apply-modal,.jobs-easy-apply-content') ||
-     !!el.querySelector('.jobs-easy-apply-content,.jobs-easy-apply-modal');
-   const pageProgress=/\b\d+\s*\/\s*\d+\s*pages?\b/i.test(text);
-   const applyHeading=headings.some(h=>/^Apply to\s+\S/i.test(h));
-   // The final review screen may have no progress counter or form fields.
-   // A unique Apply-to heading plus the terminal action is strong evidence.
-   const finalReview=applyHeading && flow.some(x=>/^Submit application$/i.test(x));
-   const messaging=!!el.closest('.msg-overlay-container,.msg-convo-wrapper') ||
-      /(?:^|\s)close your conversation with\b/i.test(text.slice(0,220));
-   const hasFields=!!el.querySelector('input,select,textarea,[data-test-form-element],form');
-   const loading=!!el.querySelector('[aria-busy="true"],[role="progressbar"],[class*="loading" i],[class*="spinner" i]') ||
-      /\bloading\b|please wait/i.test(text);
-   const score=messaging?0:(applicationClass?3:0)+(pageProgress?3:0)+(applyHeading?2:0)+
-      ((hasFields||flow.length>0)?1:0)+(finalReview?3:0);
-   return {i,score,applicationClass,pageProgress,applyHeading,finalReview,
-     loading,messaging,flow,tag:el.tagName};
-  });
-  const eligible=evidence.filter(e=>e.score>=4 && !e.messaging);
-  // Prefer smallest nested application dialog when multiple selectors match.
-  const maximal=eligible.filter(a=>!eligible.some(b=>b.i!==a.i &&
-    nodes[a.i].contains(nodes[b.i]) && !nodes[b.i].contains(nodes[a.i])));
-  document.querySelectorAll('[data-jobagent-easy-apply-dialog]').forEach(e=>
-    e.removeAttribute('data-jobagent-easy-apply-dialog'));
-  if(maximal.length===1)nodes[maximal[0].i].setAttribute('data-jobagent-easy-apply-dialog','yes');
-  return {matches:maximal.length,evidence:evidence.map(({i,score,applicationClass,pageProgress,applyHeading,finalReview,loading,messaging,flow})=>
-    ({i,score,applicationClass,pageProgress,applyHeading,finalReview,loading,messaging,flow}))};
- });
- if(scan.matches===1)return {root:page.locator('[data-jobagent-easy-apply-dialog="yes"]')};
- return {reason:scan.matches?'Multiple verified application modals':'No verified Easy Apply modal (messaging dialogs ignored)',diagnostic:scan.evidence};
-}
 const MODAL_REINSPECT_ATTEMPTS=16;
 const MODAL_REINSPECT_INTERVAL_MS=750;
-async function modal(page){
- let found=await scanModal(page);
- if(found.root)return found;
- // LinkedIn may mount the dialog shell, heading, spinner, and form controls
- // in separate render passes. Reinspect the same live dialog for up to 12s;
- // never click Apply again while a loading/application shell is present.
- for(let attempt=0;attempt<MODAL_REINSPECT_ATTEMPTS;attempt++){
-  const pending=(found.diagnostic||[]).some(x=>(x.applyHeading||x.loading)&&!x.messaging);
-  if(!pending)break;
-  await page.waitForTimeout(MODAL_REINSPECT_INTERVAL_MS);
-  found=await scanModal(page);
-  if(found.root)return found;
- }
- return found;
-}
-async function fields(root){
- return root.evaluate(el=>{
-  const vis=e=>!!e.getClientRects().length;
-  const tidy=s=>String(s||'').replace(/\s+/g,' ').trim();
-  const inputs=[...el.querySelectorAll('input,select,textarea')].filter(vis).filter(e=>e.type!=='hidden');
-  inputs.forEach((e,i)=>e.setAttribute('data-jobagent-linkedin-field',String(i)));
-  return inputs.map((e,i)=>{
-   const container=e.closest('.fb-dash-form-element,.artdeco-text-input--container,.jobs-easy-apply-form-section__group,.jobs-easy-apply-form-section__container,[data-test-form-element]')||e.parentElement;
-   const nearbyLabel=container?.querySelector('label');
-   const labelledBy=tidy((e.getAttribute('aria-labelledby')||'').split(/\s+/)
-    .map(id=>el.ownerDocument.getElementById(id)?.innerText||'').filter(Boolean).join(' '));
-   const labelText=tidy([...(e.labels||[])].map(x=>x.innerText).join(' '));
-   const legend=tidy(e.closest('fieldset')?.querySelector('legend')?.innerText);
-   const label=labelText||labelledBy||tidy(e.getAttribute('aria-label'))||
-    tidy(nearbyLabel?.innerText)||legend||tidy(e.getAttribute('placeholder'));
-   const required=e.required||e.getAttribute('aria-required')==='true'||
-    container?.getAttribute('aria-required')==='true'||!!label.match(/\*/);
-   const sectionRoot=container?.closest('.jobs-easy-apply-form-section__container,section,[role="group"]');
-   const section=tidy(sectionRoot?.getAttribute('aria-label')||
-    sectionRoot?.querySelector('h2,h3,h4,[role="heading"]')?.innerText);
-   return {i,label,type:e.type||e.tagName.toLowerCase(),value:String(e.value||'').slice(0,90),
-    required,section:section.slice(0,100)};
-  });
- });
-}
-async function stepSignature(page){
- const m=await modal(page);
- if(!m.root)return null;
- return m.root.evaluate(el=>{
-  const t=x=>String(x||'').replace(/\s+/g,' ').trim();
-  const progress=t((el.innerText||'').match(/\b\d+\s*\/\s*\d+\s*pages?\b/i)?.[0]||'');
-  const heading=[...el.querySelectorAll('h2,h3,h4,[role="heading"]')].map(e=>t(e.innerText)).filter(Boolean).slice(0,5);
-  const fields=[...el.querySelectorAll('input,select,textarea')].filter(e=>e.getClientRects().length)
-    .map(e=>(e.getAttribute('name')||e.getAttribute('id')||e.getAttribute('aria-label')||'')+':'+e.type);
-  return JSON.stringify({progress,heading,fields});
- });
-}
+async function humanHandoff(unresolved){return linkedinUI.humanHandoff(unresolved);}
+async function scanModal(page){return linkedinUI.scanModal(page,{verification:'worker'});}
+async function modal(page){return linkedinUI.modal(page,{attempts:MODAL_REINSPECT_ATTEMPTS,intervalMs:MODAL_REINSPECT_INTERVAL_MS,
+ verification:'worker',pending:e=>(e.applyHeading||e.loading)&&!e.messaging});}
+async function fields(root){return linkedinUI.fields(root,{verification:'v2',includeValues:true,includeSections:true,mark:true});}
+async function stepSignature(page){return linkedinUI.stepSignature(page,{attempts:MODAL_REINSPECT_ATTEMPTS,intervalMs:MODAL_REINSPECT_INTERVAL_MS,
+ verification:'worker',pending:e=>(e.applyHeading||e.loading)&&!e.messaging});}
 async function run(page,base,identity,state,save,prepareForJob){
  if(typeof prepareForJob!=='function')return {status:'blocked',reason:'V2 isolated CV provider is required'};
  const priorCheckpoint=state.applicationCheckpoint;
@@ -292,13 +191,10 @@ async function run(page,base,identity,state,save,prepareForJob){
     if(!equivalent)unresolved.push('Conflicting '+f.label);
     continue;
    }
-   const loc=r.locator('[data-jobagent-linkedin-field="'+f.i+'"]');
-   if(await loc.count()!==1)continue;
+   if(await linkedinUI.fieldLocator(r,f.i).count()!==1)continue;
    try{
-    await loc.click({timeout:4000});
-    await loc.pressSequentially(String(val),{delay:110,timeout:16000});
-    await pause(page);
-    if(norm(await loc.inputValue())===norm(val))filled.push(f.label);
+    const fill=await linkedinUI.fillVerifiedTextField(page,r,f,val,{typingDelayMs:110,timeoutMs:16000,pauseMs:550});
+    if(fill.status==='verified')filled.push(f.label);
     else unresolved.push('Not retained: '+f.label);
    }catch(e){unresolved.push(f.label+': '+String(e.message).split('\\n')[0].slice(0,70));}
   }
@@ -306,50 +202,11 @@ async function run(page,base,identity,state,save,prepareForJob){
   const text=await r.innerText();
   const resumeStep=/select or upload a resume|upload resume/i.test(text);
   if(resumeStep){
-   const filename=path.basename(prepared.pdf);
-   const expectedSize=expectedResumeSize;
-   let chosen=false,chosenInput=null;
-   try{
-    const inputs=r.locator('input[type="file"]');
-    const uploadButtons=r.getByRole('button',{name:/^Upload resume$/i});
-    if(await inputs.count()===1){
-     chosenInput=await inputs.first().elementHandle();
-     await inputs.setInputFiles(prepared.pdf,{timeout:7500});
-     chosen=true;
-    }else if(await uploadButtons.count()===1){
-     // LinkedIn sometimes creates the file input outside the dialog.
-     const button=uploadButtons.first();
-     const pickerPromise=page.waitForEvent('filechooser',{timeout:6500}).catch(()=>null);
-     await button.click({timeout:5500});
-     const picker=await pickerPromise;
-     if(picker){
-      await picker.setFiles(prepared.pdf,{timeout:7500});
-      chosenInput=await picker.element();
-      chosen=true;
-     }else upload='Upload resume did not open a file chooser';
-    }else upload='Resume input/button not unique';
-    if(chosen){
-     await page.waitForTimeout(1500);
-     const afterUpload=await r.innerText();
-     const expected={name:filename,size:expectedSize};
-     const domSelected=await page.locator('input[type="file"]').evaluateAll((els,want)=>
-      els.some(e=>[...(e.files||[])].some(file=>file.name===want.name&&file.size===want.size)),expected).catch(()=>false);
-     const handleSelected=chosenInput?await chosenInput.evaluate((e,want)=>
-      [...(e.files||[])].some(file=>file.name===want.name&&file.size===want.size),expected).catch(()=>false):false;
-     const fileUi=afterUpload.includes(filename);
-     const exactFileSelected=domSelected||handleSelected;
-     if(exactFileSelected && fileUi){
-      upload='verified';
-      state.linkedinResumeUpload={jobId:identity.marker,pdf:prepared.pdf,size:expectedSize,
-       verified:true,uploadedAt:new Date().toISOString()};
-      save();
-     }else{
-      upload=exactFileSelected?'file-selected-but-not-confirmed-in-LinkedIn-UI':
-       fileUi?'filename-visible-but-file-selection-unverified':'upload-not-confirmed';
-     }
-    }
-   }catch(e){
-    upload='failed: '+String(e.message||e).split('\\n')[0].slice(0,150);
+   const proof=await linkedinUI.uploadResumeAndVerify(page,r,prepared.pdf,expectedResumeSize);
+   upload=proof.status==='verified'?'verified':proof.status==='failed'?'failed: '+proof.reason:proof.reason;
+   if(proof.status==='verified'){
+    state.linkedinResumeUpload={jobId:identity.marker,pdf:prepared.pdf,size:expectedResumeSize,
+     verified:true,uploadedAt:new Date().toISOString()};save();
    }
   }else upload='not-on-resume-step';
   // Native LinkedIn selects are often prepopulated, or use a placeholder
@@ -357,41 +214,30 @@ async function run(page,base,identity,state,save,prepareForJob){
   const beforeSelections=await fields(r);
   for(const f of beforeSelections){
    if(f.type!=='select-one')continue;
-   const select=r.locator('[data-jobagent-linkedin-field="'+f.i+'"]');
-   if(await select.count()!==1)continue;
-   const current=await select.evaluate(e=>({
-    value:e.value, label:e.options[e.selectedIndex]?.text?.trim()||'',
-    options:[...e.options].map(o=>({value:o.value,text:o.text.trim()}))
-   })).catch(()=>null);
+   const current=await linkedinUI.readSelectState(r,f.i);
    if(!current)continue;
-   const chosen=!!current.value && !/^(select|choose|please select)(\s|$)/i.test(current.label);
+   const chosen=!!current.value&&!linkedinUI.placeholderOption(current.label);
    if(chosen)continue;
    const label=norm(f.label);
-   const desired=/phone country code/.test(label)?
-      current.options.filter(o=>/india.*\+91|\+91.*india|^\+91$/.test(o.text.toLowerCase())):
-      /^country\b/.test(label)?current.options.filter(o=>/^india$/i.test(o.text)):[];
-   if(desired.length===1 && desired[0].value){
-    await select.selectOption(desired[0].value,{timeout:5000});
+   const matches=/phone country code/.test(label)?
+      o=>/india.*\+91|\+91.*india|^\+91$/.test(o.text.toLowerCase()):
+      /^country\b/.test(label)?o=>/^india$/i.test(o.text):()=>false;
+   const choice=await linkedinUI.selectUniqueOption(r,f.i,matches,{timeout:5000});
+   if(choice.status==='selected'){
     await pause(page);
    }
   }
   const after=await fields(r);
   for(const f of after){
    if(['radio','checkbox','select-one'].includes(f.type)&&f.required){
-    const currentField=r.locator('[data-jobagent-linkedin-field="'+f.i+'"]');
-    let selected=false;
-    if(await currentField.count()===1){
-     selected=await currentField.evaluate(e=>e.tagName==='SELECT'?
-       e.selectedIndex>=0&&!!e.value&& !/^(select|choose|please select)(\s|$)/i.test(e.options[e.selectedIndex]?.text||''):
-       e.checked).catch(()=>false);
-    }
+    const selected=await linkedinUI.selectionSatisfied(r,f);
     if(!selected)unresolved.push('Selection requires review: '+(f.label||f.type));
     continue;
    }
    if(f.required&&!f.value&&!['file','checkbox','radio'].includes(f.type)&&!unresolved.includes(f.label))
     unresolved.push(f.label);
   }
-  const labels=await r.locator('button:visible').allTextContents();
+  const navigation=await linkedinUI.intermediateAction(r),labels=navigation.labels;
   if(resumeStep && upload!=='verified')unresolved.push('Tailored resume upload not positively verified');
   if(!resumeStep && /\\bSubmit application\\b/i.test(text) && !resumeProofValid())
    unresolved.push('Final review blocked: tailored resume upload has no verified job-specific record');
@@ -402,7 +248,7 @@ async function run(page,base,identity,state,save,prepareForJob){
   save();
   // Review opens LinkedIn's final confirmation page, but never submits.
   // Distinguish it from Review and Submit / Submit application.
-  const safe=labels.filter(x=>/^(Next|Continue|Review)$/i.test(x.trim()));
+  const safe=navigation.safe;
   if(unresolved.length){
    if(handoffs<3 && await humanHandoff(unresolved)){
     handoffs++;
@@ -418,7 +264,7 @@ async function run(page,base,identity,state,save,prepareForJob){
   }
   if(safe.length!==1){result.reason='No unique intermediate Next/Continue/Review';break;}
   const action=safe[0].trim();
-  const next=r.getByRole('button',{name:/^(Next|Continue|Review)$/i});
+  const next=navigation.button;
   if(await next.count()!==1||!await next.isEnabled()){result.reason='Navigation button not uniquely enabled';break;}
   const beforeStep=await stepSignature(page);
   await pause(page);

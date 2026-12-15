@@ -5,6 +5,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const worker=fs.readFileSync(path.join(__dirname,'../../v2-easy-apply-worker.js'),'utf8');
 const runner=fs.readFileSync(path.join(__dirname,'../../v2-application-runner.js'),'utf8');
+const shared=fs.readFileSync(path.join(__dirname,'../../linkedin-easy-apply-shared.js'),'utf8');
 
 test('V2 worker requires an injected isolated CV provider',()=>{
  assert.match(worker,/typeof prepareForJob!=='function'/);
@@ -12,9 +13,11 @@ test('V2 worker requires an injected isolated CV provider',()=>{
 });
 
 test('V2 worker navigates only intermediate steps and never clicks final submit',()=>{
- assert.match(worker,/getByRole\(['"]button['"],\{name:\/\^\(Next\|Continue\|Review\)\$\//);
+ assert.match(worker,/linkedinUI\.intermediateAction\(r\)/);
  assert.doesNotMatch(worker,/getByRole\(['"]button['"],\{name:.*Submit application.*\}\)\.click/);
  assert.doesNotMatch(worker,/getByText\(.*Submit application.*\)\.click/);
+ assert.match(shared,/Next\|Continue\|Review/);
+ assert.doesNotMatch(shared,/Submit application\)\$\/i\}\);?\s*await button\.click/);
 });
 
 test('V2 runner checks job ID, title and employer before invoking worker',()=>{
@@ -48,14 +51,16 @@ test('V2 worker refuses mismatched or submitted checkpoints',()=>{
 test('V2 worker retries the same loading application dialog before failing readiness',()=>{
  assert.match(worker,/MODAL_REINSPECT_ATTEMPTS=16/);
  assert.match(worker,/MODAL_REINSPECT_INTERVAL_MS=750/);
- assert.match(worker,/x\.applyHeading\|\|x\.loading/);
- assert.match(worker,/role="progressbar"/);
- assert.match(worker,/never click Apply again while a loading\/application shell is present/);
+ assert.match(worker,/e=>\(e\.applyHeading\|\|e\.loading\)/);
+ assert.match(shared,/role="progressbar"/);
+ assert.match(shared,/const loading=!!el\.querySelector/);
+ assert.match(shared,/for\(let attempt=0;attempt<attempts;attempt\+\+\)/);
 });
 
-test('V2 worker resolves accessible labels and fieldset legends for nested controls',()=>{
- assert.match(worker,/getAttribute\('aria-labelledby'\)/);
- assert.match(worker,/getElementById\(id\)/);
- assert.match(worker,/querySelector\('legend'\)/);
- assert.match(worker,/section:section\.slice\(0,100\)/);
+test('V2 worker delegates field discovery to shared LinkedIn DOM implementation',()=>{
+ assert.match(worker,/linkedinUI\.fields\(root,\{verification:'v2',includeValues:true,includeSections:true,mark:true\}\)/);
+ assert.match(shared,/getAttribute\('aria-labelledby'\)/);
+ assert.match(shared,/getElementById\(id\)/);
+ assert.match(shared,/querySelector\('legend'\)/);
+ assert.match(shared,/includeSections&&verification!=='v1'/);
 });
