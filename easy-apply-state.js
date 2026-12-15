@@ -99,7 +99,7 @@ function recoverIdentityChanges(){
   for(const job of queue.jobs){
     if(job.status!=='NEEDS_INPUT'||job.identityChanged!==true) continue;
     if(job.submitted===true||job.status==='SUBMITTED') throw new Error('Refusing to recover a submitted job.');
-    if(!/^\\d{6,20}$/.test(String(job.jobId))||!clean(job.title)||!clean(job.company))
+    if(!/^\d{6,20}$/.test(String(job.jobId))||!clean(job.title)||!clean(job.company))
       throw new Error('Refusing recovery: a job is missing a verified ID, title, or employer.');
     job.status=(job.easyApply===true&&!job.expired&&!job.alreadyApplied&&job.saved===true)?'PENDING':'SKIPPED';
     job.details=job.status==='PENDING'?'Recovered after confirming current Saved Jobs identity; preparation has not started.':'Not eligible for Easy Apply processing after identity recovery.';
