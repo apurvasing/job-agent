@@ -167,6 +167,11 @@ function updateStatus(jobId,status,details={}){
     throw new Error('A submitted application is immutable in V2.');
   if(status==='SUBMITTED' && details.userConfirmed !== true)
     throw new Error('SUBMITTED can only be recorded after explicit user confirmation.');
+  if(status==='PREPARING'){
+    const attempts=Number(job.preparationAttempts||0);
+    if(attempts>=3)throw new Error('Preparation retry limit reached (3). Resolve the issue before retrying.');
+    job.preparationAttempts=attempts+1;
+  }
   job.status=status;
   job.updatedAt=new Date().toISOString();
   job.submitted=status==='SUBMITTED';
