@@ -7,8 +7,17 @@ const {prepareIsolatedCV}=require('./v2-cv-preparer');
 
 async function preparePending(options={}) {
   const limit=Math.max(1,Math.min(1000,Number(options.limit)||1000));
-  for(const interrupted of state.summary().jobs.filter(j=>j.status==='PREPARING')) 
+  const current=state.summary().jobs;
+  for(const interrupted of current.filter(j=>j.status==='PREPARING'))
     state.updateStatus(interrupted.jobId,'PENDING',{note:'Recovered interrupted preparation; safe retry queued.'});
+  // A failed deterministic CV validation is a pipeline defect, not missing candidate input.
+  // Retry these automatically after a code fix; keep all other NEEDS_INPUT cases on hold.
+  for(const retryable of current.filter(j=>j.status==='NEEDS_INPUT' &&
+    j.identityChanged!==true && /^validate-cv\\.js failed:/i.test(String(j.details||'')) &&
+    j.saved===true && j.easyApply===true && !j.expired && !j.alreadyApplied && j.submitted!==true)) {
+    state.updateStatus(retryable.jobId,'PENDING',{note:'Automatically retrying prior CV validation failure after pipeline update.'});
+    console.log('Automatically re-queued recoverable CV validation failure:',retryable.jobId);
+  }
   const pending=state.summary().jobs.filter(j=>j.status==='PENDING'&&j.saved===true&&j.easyApply&&!j.expired&&!j.alreadyApplied).slice(0,limit);
   if(!pending.length){console.log('No eligible PENDING Easy Apply jobs.');return;}
   const results=[];
