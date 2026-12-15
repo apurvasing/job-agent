@@ -47,4 +47,39 @@ async function preparePending(options={}) {
   console.log('\nV2 PREPARATION RESULTS\n'+JSON.stringify(results,null,2));
   console.log('\nNo application forms were opened and no applications were submitted.');
 }
-module.exports={preparePending};
+async function prepareSpecific(jobId) {
+  const id=String(jobId||'');
+  if(!/^\\d{6,20}$/.test(id)) throw new Error('--prepare-job requires a valid LinkedIn numeric job ID.');
+  const queued=state.summary().jobs.find(job=>job.jobId===id);
+  if(!queued) throw new Error('Target job is not present in the V2 queue.');
+  if(queued.status!=='PENDING') throw new Error('Target job must be PENDING; current status is '+queued.status+'.');
+  if(queued.submitted===true||queued.saved!==true||queued.easyApply!==true||queued.expired===true||queued.alreadyApplied===true)
+    throw new Error('Target job is not eligible for Easy Apply preparation.');
+  console.log('Preparing only',queued.jobId,queued.title,'—',queued.company);
+  try{
+    state.updateStatus(id,'PREPARING',{note:'Targeted single-job preparation; capturing and validating LinkedIn job description.'});
+    const captured=await captureLinkedInJob(queued);
+    const jobDir=path.join(state.ROOT,'jobs',id);
+    fs.mkdirSync(jobDir,{recursive:true,mode:0o700});
+    const queue=state.loadQueue();
+    const index=queue.jobs.findIndex(job=>job.jobId===id);
+    if(index<0) throw new Error('Queue identity disappeared during targeted preparation.');
+    Object.assign(queue.jobs[index],captured);
+    fs.writeFileSync(path.join(jobDir,'job.json'),JSON.stringify(queue.jobs[index],null,2)+'\\n',{mode:0o600});
+    state.saveQueue(queue);
+    const cv=prepareIsolatedCV(__dirname,captured);
+    state.updateStatus(id,'READY_FOR_REVIEW',{note:(cv.reused?'Reused audited CV. ':'Generated tailored CV. ')+'Manual review required; no application form opened.'});
+    const result={jobId:id,status:'READY_FOR_REVIEW',pdfPath:cv.pdf,reused:cv.reused};
+    console.log('TARGETED PREPARATION RESULT\\n'+JSON.stringify(result,null,2));
+    console.log('Only this job was prepared. No application form was opened and no application was submitted.');
+    return result;
+  }catch(error){
+    const reason=String(error.message||error).slice(0,260);
+    state.updateStatus(id,'NEEDS_INPUT',{note:reason});
+    const result={jobId:id,status:'NEEDS_INPUT',reason};
+    console.log('TARGETED PREPARATION RESULT\\n'+JSON.stringify(result,null,2));
+    console.log('Only this job was processed. No application was submitted.');
+    return result;
+  }
+}
+module.exports={preparePending,prepareSpecific};
