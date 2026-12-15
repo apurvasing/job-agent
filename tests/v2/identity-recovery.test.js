@@ -33,3 +33,13 @@ test('explicit recovery returns eligible Easy Apply jobs to PENDING and others t
  assert.equal(jobs.find(j=>j.jobId==='98765432101236').status,'SKIPPED');
  assert.equal(jobs.every(j=>j.identityChanged===undefined),true);
 });
+
+test('manual retry only requeues an eligible unsubmitted Easy Apply job',()=>{
+ const job=state.loadQueue().jobs.find(item=>item.jobId==='98765432101235');
+ job.status='NEEDS_INPUT';
+ job.details='Temporary page loading failure';
+ state.saveQueue(state.loadQueue());
+ const retried=state.retryJob('98765432101235');
+ assert.equal(retried.status,'PENDING');
+ assert.throws(()=>state.retryJob('98765432101236'),/Only saved, active/);
+});
