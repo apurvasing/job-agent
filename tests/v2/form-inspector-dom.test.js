@@ -34,3 +34,47 @@ test('does not treat a messaging dialog as an application form',async()=>{
   assert.equal(result.matches,0);
  }finally{await browser.close();}
 });
+
+test('title-only LinkedIn dialog stays unverified and returns redacted DOM diagnostics',async()=>{
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.setContent(`<dialog open class="linkedin-modal-shell"><div class="modal-heading"><h2>Apply to Modlix</h2></div>
+   <div class="loading-content" aria-busy="true" aria-description="candidate@example.com +1 (415) 555-0123"></div><svg role="progressbar" class="linkedin-spinner"><circle></circle></svg>
+   <span class="private-fixture-text">candidate@example.com +1 (415) 555-0123</span>
+   <button aria-label="Dismiss">×</button><section>0 notifications</section></dialog>`);
+  const result=await page.evaluate(source=>eval(`(${source})(document)`),inspectEasyApplyDialog.toString());
+  assert.equal(result.verified,false,'a heading without application structure must not verify');
+  assert.equal(result.matches,0);
+  const [diagnostic]=result.diagnostics;
+  assert.equal(diagnostic.className,'linkedin-modal-shell');
+  assert.equal(diagnostic.tag,'dialog');
+  assert.equal(diagnostic.heading,'Apply to Modlix');
+  assert.equal(diagnostic.visibleControlCounts.inputs,0);
+  assert.equal(diagnostic.visibleControlCounts.selects,0);
+  assert.equal(diagnostic.visibleControlCounts.textareas,0);
+  assert.deepEqual(diagnostic.visibleButtonLabels,['Dismiss']);
+  assert.equal(diagnostic.loadingState.detected,true);
+  assert.equal(diagnostic.nestedApplicationContainer.detected,false);
+  assert.match(diagnostic.visibleText,/\[REDACTED EMAIL\]/);
+  assert.match(diagnostic.visibleText,/\[REDACTED PHONE\]/);
+  assert.doesNotMatch(diagnostic.visibleText,/candidate@example\.com|415/);
+  assert.ok(diagnostic.relevantChildren.some(child=>child.className==='loading-content'&&child.aria['aria-busy']==='true'));
+  const loadingChild=diagnostic.relevantChildren.find(child=>child.className==='loading-content');
+  assert.match(loadingChild.aria['aria-description'],/\[REDACTED EMAIL\].*\[REDACTED PHONE\]/);
+ }finally{await browser.close();}
+});
+
+test('recognizes a role dialog with nested Easy Apply form structure',async()=>{
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.setContent(`<div role="dialog" aria-label="Application dialog"><h2>Apply to Modlix</h2>
+   <section class="jobs-easy-apply-form-section__container" aria-label="Contact info"><label for="mail">Email address*</label><input id="mail" type="email" required value="person@example.com"></section>
+   <button>Next</button></div>`);
+  const result=await page.evaluate(source=>eval(`(${source})(document)`),inspectEasyApplyDialog.toString());
+  assert.equal(result.verified,true);
+  assert.equal(result.fields.length,1);
+  assert.equal(result.fields[0].label,'Email address*');
+ }finally{await browser.close();}
+});
