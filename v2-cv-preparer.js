@@ -7,7 +7,15 @@ const crypto = require('node:crypto');
 const PRIVATE_FILES = ['master_cv.txt','profile.json'];
 const CV_PIPELINE_VERSION = '2026-12-15-orange-master-v4';
 const PIPELINE = ['tailor-cv.js','audit-cv.js','validate-cv.js','generate-cv.js'];
+const CV_WORKSPACE_DEPENDENCIES = ['v2-cv-integrity.js'];
 const safe = value => String(value||'').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_+|_+$/g,'');
+
+function copyWorkspaceFiles(repoRoot,work){
+  const missing=CV_WORKSPACE_DEPENDENCIES.filter(name=>!fs.existsSync(path.join(repoRoot,name)));
+  if(missing.length)throw new Error('Missing required CV workspace dependency file(s): '+missing.join(', ')+'.');
+  for(const name of [...PRIVATE_FILES,...PIPELINE,...CV_WORKSPACE_DEPENDENCIES])
+    fs.copyFileSync(path.join(repoRoot,name),path.join(work,name));
+}
 
 function prepareIsolatedCV(repoRoot, job) {
   const missing = PRIVATE_FILES.filter(name=>!fs.existsSync(path.join(repoRoot,name)));
@@ -27,7 +35,7 @@ function prepareIsolatedCV(repoRoot, job) {
   const same=previous && previous.jobId===String(job.jobId) && previous.title===job.title &&
     previous.company===job.company && previous.description===job.jobDescription &&
     previous.cvPipelineVersion===CV_PIPELINE_VERSION && previous.masterHash===masterHash;
-  for(const name of [...PRIVATE_FILES,...PIPELINE]) fs.copyFileSync(path.join(repoRoot,name),path.join(work,name));
+  copyWorkspaceFiles(repoRoot,work);
   if(!same) fs.writeFileSync(manifestPath,JSON.stringify({jobId:String(job.jobId),company:job.company,
     title:job.title,description:job.jobDescription,sourceUrl:job.sourceUrl,capturedAt:job.capturedAt,
     cvPipelineVersion:CV_PIPELINE_VERSION,masterHash,submitted:false},null,2)+'\n',{mode:0o600});
@@ -49,4 +57,4 @@ function prepareIsolatedCV(repoRoot, job) {
   const pdfQA=inspectPdf(pdf);
   return {work,pdf,reused:false,pdfQA};
 }
-module.exports={prepareIsolatedCV};
+module.exports={prepareIsolatedCV,copyWorkspaceFiles,CV_WORKSPACE_DEPENDENCIES};
