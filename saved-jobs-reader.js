@@ -1,5 +1,6 @@
 'use strict';
 const {chromium}=require('playwright');
+const {parseSavedJobCard}=require('./saved-jobs-parser');
 const CDP=process.env.JOB_AGENT_CDP || 'http://127.0.0.1:9222';
 
 async function readSavedJobs(){
@@ -20,25 +21,38 @@ async function readSavedJobs(){
       const tidy=s=>String(s||'').replace(/\s+/g,' ').trim();
       const found=new Map();
       const collect=()=>{
-        const anchors=[...document.querySelectorAll('a[href*="/jobs/view/"]')].filter(visible);
+        // LinkedIn renders separate anchors for the job details and the Easy Apply action.
+        // Only the details anchor contains structured title/company paragraphs.
+        const anchors=[...document.querySelectorAll('a[href*="/jobs/view/"]')]
+          .filter(a=>visible(a)&&a.querySelector('p'));
         for(const anchor of anchors){
           const match=anchor.href.match(/\/jobs\/view\/(\d{6,20})/);
           if(!match)continue;
-          let card=anchor;
-          for(let i=0;i<7&&card.parentElement;i++){
-            const text=tidy(card.innerText);
-            if(text.length>35&&text.length<2200&&card.querySelector('a[href*="/jobs/view/"]'))break;
-            card=card.parentElement;
+          const paragraphs=[...anchor.querySelectorAll('p')];
+          const titleParagraph=paragraphs[0];
+          const accessibleTitle=titleParagraph?.querySelector('span[aria-hidden="true"]')?.innerText || '';
+          const titleText=tidy(titleParagraph?.innerText).replace(/\s*\(Verified job\)\s*/i,' ').trim();
+          const companyText=tidy(paragraphs[1]?.innerText);
+          let card=anchor.parentElement;
+          for(let i=0;i<3&&card?.parentElement;i++,card=card.parentElement){
+            if(card.querySelector('button[aria-label^="More options for "]'))break;
           }
-          const text=tidy(card.innerText||anchor.innerText);
-          const title=tidy(anchor.innerText)||tidy(card.querySelector('strong,h3,h2')?.innerText);
-          const companyLink=[...card.querySelectorAll('a')].find(a=>a!==anchor&&!a.href.includes('/jobs/view/'));
-          const company=tidy(companyLink?.innerText)||(text.replace(title,'').split(' · ')[0]||'').slice(0,120);
-          const record={jobId:match[1],title:title.slice(0,180),company:company.slice(0,140),
+          const more=card?.querySelector('button[aria-label^="More options for "]')?.getAttribute('aria-label')||'';
+          const easyApply=/\beasy apply\b/i.test(tidy(card?.innerText));
+          const text=tidy(card?.innerText);
+          const record={
+            jobId:match[1],
+            title:tidy(accessibleTitle||titleText),
+            company:companyText.split(' · ')[0].trim(),
             url:'https://www.linkedin.com/jobs/view/'+match[1]+'/',
-            easyApply:/\beasy apply\b/i.test(text),
+            easyApply,
             expired:/no longer accepting applications|job is no longer available|position has been filled/i.test(text),
-            alreadyApplied:/\b(applied|application submitted)\b/i.test(text),_length:text.length};
+            alreadyApplied:/\b(applied|application submitted)\b/i.test(text),
+            _length:text.length,
+            _accessibleTitle:more.replace(/^More options for\s*/i,'')
+          };
+          // Fail closed if LinkedIn's title/company structure is not recognizable.
+          if(!record.title||!record.company)continue;
           if(!found.has(match[1])||record._length>found.get(match[1])._length)found.set(match[1],record);
         }
         return anchors.length;
@@ -63,11 +77,11 @@ async function readSavedJobs(){
           : scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-8;
         if(atBottom&&stable>=2){reachedEnd=true;break;}
       }
-      return {jobs:[...found.values()].map(({_length,...job})=>job),
+      return {jobs:[...found.values()].map(({_length,_accessibleTitle,...job})=>job),
         pageTitle:document.title,pageUrl:location.href,visibleJobLinks:visibleLinks,
         scrollSteps:steps,complete:reachedEnd,scrollContainer:scroller===document.scrollingElement?'document':scroller.tagName.toLowerCase()};
     });
-    if(!result.jobs.length)throw new Error('No saved job cards were detected. No queue changes were made; LinkedIn layout may have changed.');
+    if(!result.jobs.length)throw new Error('No structured Saved Jobs cards were detected. No queue changes were made; LinkedIn layout may have changed.');
     return result;
   }finally{await browser.close().catch(()=>{});}
 }
