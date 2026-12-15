@@ -8,7 +8,7 @@
     "discover": "node linkedin-discover.js",
     "easy-apply:v2": "node easy-apply-v2.js",
     "test:v2": "node --test tests/v2/*.test.js",
-    "check:v2": "node --check easy-apply-v2.js && node --check easy-apply-state.js && node --check v2-batch-lock.js && node --check saved-jobs-reader.js && node --check v2-job-capture.js && node --check v2-cv-preparer.js && node --check v2-prepare-runner.js && node --check v2-pdf-quality.js && node --check v2-form-inspector.js && node --check v2-question-policy.js && node --check v2-easy-apply-worker.js && node --check v2-application-runner.js && node --check v2-dashboard.js"
+    "check:v2": "node --check easy-apply-v2.js && node --check easy-apply-state.js && node --check v2-batch-lock.js && node --check saved-jobs-reader.js && node --check v2-job-capture.js && node --check v2-cv-preparer.js && node --check v2-prepare-runner.js && node --check v2-pdf-quality.js && node --check v2-form-inspector.js && node --check v2-question-policy.js && node --check v2-cv-integrity.js && node --check v2-easy-apply-worker.js && node --check v2-application-runner.js && node --check v2-dashboard.js"
   },
   "keywords": [],
   "author": "",
