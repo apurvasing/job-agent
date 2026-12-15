@@ -420,41 +420,8 @@ ${masterCV}
   // -----------------------------
   // The LLM may omit low-priority sections. Never let that delete factual
   // source content: copy the GitHub projects directly from master_cv.txt.
-  const projectNames = [
-    "Relevant Job Finder",
-    "Data Extraction & Analytics",
-    "Form Filler Bots"
-  ];
-  const masterLines = masterCV.split(String.fromCharCode(10)).map(line => line.trim());
-  const normalized = value => String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  const projectStart = masterLines.findIndex(line => normalized(line) === "github projects");
-  const hasAllProjectHeadings = projectNames.every(name =>
-    masterLines.some(line => normalized(line) === normalized(name))
-  );
-  let projects;
-  if (projectStart >= 0 && hasAllProjectHeadings) {
-    projects = projectNames.map((name, index) => {
-      const start = masterLines.findIndex((line, i) => i > projectStart && normalized(line) === normalized(name));
-      const nextNames = projectNames.slice(index + 1);
-      const stops = nextNames.map(next => masterLines.findIndex((line, i) => i > start && normalized(line) === normalized(next))).filter(i => i >= 0);
-      const development = masterLines.findIndex((line, i) => i > start && /^(development|github):/i.test(line));
-      const endCandidates = [...stops, development].filter(i => i > start);
-      const end = endCandidates.length ? Math.min(...endCandidates) : masterLines.length;
-      const description = masterLines.slice(start + 1, end).filter(Boolean).join(" ").trim();
-      if (!description) throw new Error("Master CV project description missing: " + name);
-      return { name, description };
-    });
-  } else {
-    // The approved orange master PDF contains these exact project entries.
-    // Some local text exports omit the section; use this source-verified content
-    // rather than failing preparation or trusting model-generated project claims.
-    projects = [
-      { name: "Relevant Job Finder", description: "Python job discovery and matching bot using the OpenAI API for model-assisted relevance and profile-to-role matching." },
-      { name: "Data Extraction & Analytics", description: "Python tooling and bots for extracting, parsing and structuring unstructured data, with OpenAI API-assisted extraction and interpretation for analytics." },
-      { name: "Form Filler Bots", description: "Python bots for repetitive form-filling and application steps, using the OpenAI API for selected model-assisted tasks." }
-    ];
-    console.warn("NOTICE: GitHub Projects were restored from the approved master CV reference because this local text export omits the section.");
-  }
+  const { extractMasterProjects } = require("./v2-cv-integrity");
+  const projects = extractMasterProjects(masterCV);
   tailored.projects = projects;
   const githubIndex = masterCV.toLowerCase().indexOf('github.com/');
   if (githubIndex >= 0) tailored.github = masterCV.slice(githubIndex).split(String.fromCharCode(10))[0].split('|')[0].trim();
