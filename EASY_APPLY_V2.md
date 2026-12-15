@@ -12,6 +12,7 @@ https://www.linkedin.com/jobs-tracker/ in that Chrome profile.
     npm run easy-apply:v2 -- --status
     npm run easy-apply:v2 -- --dashboard
     npm run easy-apply:v2 -- --report csv
+npm run easy-apply:v2 -- --report events
     npm run easy-apply:v2 -- --prepare --limit 1
 
 The scan reads visible Saved Jobs cards and updates only the V2 local queue.
@@ -46,7 +47,7 @@ Private source files, API keys, generated PDFs and application-session data must
 The feature branch includes queue/state management, Saved Jobs scanning, JD capture,
 isolated CV tailoring and audit, PDF QA, guarded Easy Apply worker, form inspection,
 question classification, sequential processing, checkpoints, recovery, an operational CLI dashboard,
-CSV/JSON queue reports and CI tests.
+CSV/JSON queue reports and a privacy-safe event audit export and CI tests.
 
 The remaining release gate is live integration validation in the user's dedicated Chrome
 session. The local queue is not assumed to be synchronized with GitHub changes; reconcile
