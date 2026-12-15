@@ -29,6 +29,12 @@ function compareJobIdentity(saved,live){
  };
 }
 // Candidate evidence improves diagnosis only; strict identity comparison remains authoritative.
+function compareDiagnosticIdentity(saved,live){
+ const checks=compareJobIdentity(saved,live);
+ const employerEvidencePass=!!String(saved.company||'').trim()&&
+  !!String(live.company||'').trim()&&checks.employer.pass;
+ return {...checks,employer:{...checks.employer,matchPass:checks.employer.pass,pass:employerEvidencePass}};
+}
 function extractLiveJobIdentity(){
  const tidy=value=>String(value||'').replace(/\s+/g,' ').trim();
  const visible=element=>!!element.getClientRects().length&&
@@ -133,7 +139,7 @@ async function diagnoseJobIdentity(jobId){
    await page.goto(saved.url,{waitUntil:'domcontentloaded',timeout:45000});
    await page.waitForTimeout(1200);
    const live=await readLiveJobIdentity(page);
-   const checks=compareJobIdentity(saved,live);
+   const checks=compareDiagnosticIdentity(saved,live);
    const result={savedUrl:saved.url,liveUrl:live.url,checks,
     evidence:{titleSource:live.titleSource,companySource:live.companySource,
      titleCandidates:live.titleCandidates,companyCandidates:live.companyCandidates},
@@ -207,4 +213,4 @@ async function runReadyApplications(options={}){
   console.log('Safety boundary: no final Submit/Send/confirmation control was clicked.');
  }finally{await browser.close().catch(()=>{});}
 }
-module.exports={runReadyApplications,diagnoseJobIdentity,compareJobIdentity,linkedInJobId,readLiveJobIdentity,extractLiveJobIdentity,selectIdentityCandidate};
+module.exports={runReadyApplications,diagnoseJobIdentity,compareJobIdentity,compareDiagnosticIdentity,linkedInJobId,readLiveJobIdentity,extractLiveJobIdentity,selectIdentityCandidate};
