@@ -35,6 +35,7 @@ async function main(){
     const dashboard=require('./v2-dashboard');
     const data=dashboard.dashboard();
     if(args.has('--report') && valueAfter('--report')==='csv') console.log(dashboard.toCsv(data));
+    else if(args.has('--report') && valueAfter('--report')==='events') console.log(dashboard.auditCsv(state.auditEvents()));
     else if(args.has('--report') && valueAfter('--report')==='json') console.log(JSON.stringify(data,null,2));
     else console.log(dashboard.renderText(data));
     return;
@@ -93,7 +94,7 @@ async function main(){
     });
     return;
   }
-  console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --dashboard | --report csv|json | --recover-identity | --resume-job <jobId> | --retry-job <jobId> | --prepare --limit N | --run-ready --limit N | --batch | --inspect-form <jobId>');
+  console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --dashboard | --report csv|json|events | --recover-identity | --resume-job <jobId> | --retry-job <jobId> | --prepare --limit N | --run-ready --limit N | --batch | --inspect-form <jobId>');
   console.log('--batch prepares and processes pending saved Easy Apply jobs sequentially (one worker at a time). It fills only verified fields, uploads the tailored CV and stops at final review; it never submits.');
 }
 main().catch(error=>{console.error('EASY APPLY V2 ERROR:',error.message);process.exitCode=1;});
