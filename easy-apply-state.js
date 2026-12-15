@@ -111,6 +111,23 @@ function recoverIdentityChanges(){
   saveQueue(queue);
   return recovered;
 }
+function retryJob(jobId){
+  const queue=loadQueue();
+  const job=queue.jobs.find(item=>item.jobId===String(jobId));
+  if(!job) throw new Error('Job is not present in the V2 queue.');
+  if(job.submitted===true||job.status==='SUBMITTED') throw new Error('Submitted applications cannot be retried.');
+  if(job.saved!==true||job.easyApply!==true||job.expired===true||job.alreadyApplied===true)
+    throw new Error('Only saved, active, not-yet-applied Easy Apply jobs can be retried.');
+  if(!/^\\d{6,20}$/.test(String(job.jobId))||!clean(job.title)||!clean(job.company))
+    throw new Error('Job identity is incomplete; refusing retry.');
+  job.status='PENDING';
+  job.details='Manually re-queued for a safe preparation retry.';
+  delete job.identityChanged;
+  job.updatedAt=new Date().toISOString();
+  atomicWrite(path.join(ROOT,'jobs',job.jobId,'job.json'),job);
+  saveQueue(queue);
+  return job;
+}
 function updateStatus(jobId,status,details={}){
   if(!STATUSES.has(status)) throw new Error('Unsupported V2 status: '+status);
   const queue=loadQueue(), job=queue.jobs.find(item=>item.jobId===String(jobId));
@@ -133,4 +150,4 @@ function summary(){
   for(const job of queue.jobs) counts[job.status]=(counts[job.status]||0)+1;
   return {root:ROOT,total:queue.jobs.length,counts,jobs:queue.jobs};
 }
-module.exports={ROOT,STATUSES,loadQueue,saveQueue,upsertSavedJobs,updateStatus,recoverIdentityChanges,summary};
+module.exports={ROOT,STATUSES,loadQueue,saveQueue,upsertSavedJobs,updateStatus,recoverIdentityChanges,retryJob,summary};
