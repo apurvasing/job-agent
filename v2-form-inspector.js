@@ -1,5 +1,6 @@
 'use strict';
 const {chromium}=require('playwright');
+const {inspectEasyApplyDialog}=require('./v2-form-inspector-dom');
 const CDP=process.env.JOB_AGENT_CDP||'http://127.0.0.1:9222';
 
 async function inspectEasyApply(jobId){
@@ -37,29 +38,7 @@ async function inspectEasyApply(jobId){
    await page.waitForTimeout(1000);
   }
 
-  const form=await page.evaluate(()=>{
-   const visible=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'&&getComputedStyle(e).display!=='none';
-   const tidy=s=>String(s||'').replace(/\s+/g,' ').trim();
-   const dialogs=[...document.querySelectorAll('[role="dialog"],dialog[open],.jobs-easy-apply-modal')].filter(visible);
-   const matches=dialogs.filter(d=>{
-    const text=tidy(d.innerText);
-    return /apply to/i.test(text)&&(/\b\d+\s*\/\s*\d+\s*pages?\b/i.test(text)||d.querySelector('input,select,textarea')||/submit application/i.test(text));
-   });
-   if(matches.length!==1){
-    const titles=dialogs.map(d=>tidy(d.innerText).slice(0,180));
-    return {verified:false,dialogs:dialogs.length,matches:matches.length,titles};
-   }
-   const root=matches[0];
-   const fields=[...root.querySelectorAll('input,select,textarea')].filter(visible).filter(e=>e.type!=='hidden').map((e,i)=>{
-    const nearby=e.closest('.fb-dash-form-element,.artdeco-text-input--container,.jobs-easy-apply-form-section__group')||e.parentElement;
-    const label=tidy([...(e.labels||[])].map(x=>x.innerText).join(' ')||e.getAttribute('aria-label')||nearby?.querySelector('label')?.innerText||nearby?.innerText);
-    return {index:i,label:label.slice(0,120),type:e.type||e.tagName.toLowerCase(),required:e.required||e.getAttribute('aria-required')==='true'||!!nearby?.innerText?.includes('*'),hasValue:!!e.value};
-   });
-   const heading=tidy(root.querySelector('h1,h2,h3,[role="heading"]')?.innerText);
-   const buttons=[...root.querySelectorAll('button')].filter(visible).map(b=>tidy(b.innerText||b.getAttribute('aria-label'))).filter(Boolean);
-   const progress=(tidy(root.innerText).match(/\b\d+\s*\/\s*\d+\s*pages?\b/i)||[])[0]||null;
-   return {verified:true,heading,fields,buttons,progress};
-  });
+  const form=await page.evaluate(source=>eval(`(${source})(document)`),inspectEasyApplyDialog.toString());
   return form.verified?{status:'INSPECTED',jobId,form}:{status:'NEEDS_INPUT',jobId,form};
  }finally{
   if(page&&!page.isClosed())await page.close().catch(()=>{});
