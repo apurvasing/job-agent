@@ -49,7 +49,7 @@ async function preparePending(options={}) {
 }
 async function prepareSpecific(jobId) {
   const id=String(jobId||'');
-  if(!/^\\d{6,20}$/.test(id)) throw new Error('--prepare-job requires a valid LinkedIn numeric job ID.');
+  if(!/^\d{6,20}$/.test(id)) throw new Error('--prepare-job requires a valid LinkedIn numeric job ID.');
   const queued=state.summary().jobs.find(job=>job.jobId===id);
   if(!queued) throw new Error('Target job is not present in the V2 queue.');
   if(queued.status!=='PENDING') throw new Error('Target job must be PENDING; current status is '+queued.status+'.');
@@ -65,12 +65,12 @@ async function prepareSpecific(jobId) {
     const index=queue.jobs.findIndex(job=>job.jobId===id);
     if(index<0) throw new Error('Queue identity disappeared during targeted preparation.');
     Object.assign(queue.jobs[index],captured);
-    fs.writeFileSync(path.join(jobDir,'job.json'),JSON.stringify(queue.jobs[index],null,2)+'\\n',{mode:0o600});
+    fs.writeFileSync(path.join(jobDir,'job.json'),JSON.stringify(queue.jobs[index],null,2)+'\n',{mode:0o600});
     state.saveQueue(queue);
     const cv=prepareIsolatedCV(__dirname,captured);
     state.updateStatus(id,'READY_FOR_REVIEW',{note:(cv.reused?'Reused audited CV. ':'Generated tailored CV. ')+'Manual review required; no application form opened.'});
     const result={jobId:id,status:'READY_FOR_REVIEW',pdfPath:cv.pdf,reused:cv.reused};
-    console.log('TARGETED PREPARATION RESULT\\n'+JSON.stringify(result,null,2));
+    console.log('TARGETED PREPARATION RESULT\n'+JSON.stringify(result,null,2));
     console.log('Only this job was prepared. No application form was opened and no application was submitted.');
     return result;
   }catch(error){
