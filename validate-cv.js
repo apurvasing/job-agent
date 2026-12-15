@@ -143,6 +143,23 @@ if (missingEmployers.length) {
   fail("Master experience coverage incomplete. Missing employers: " + missingEmployers.join(", "));
 }
 
+const minimumBullets = {
+  "Junglee Games": 8,
+  "Amadeus (Outpayce)": 1,
+  "SpiceJet Airlines (SpiceTech)": 3,
+  "Bare Anatomy (Onesto Labs)": 1,
+  "ezkarma (formerly Zenten)": 1,
+  "Pandora IT Solutions": 1
+};
+for (const [employer, minimum] of Object.entries(minimumBullets)) {
+  const role = cv.experience.find(item =>
+    String(item.company || "").toLowerCase() === employer.toLowerCase()
+  );
+  if (!role || !Array.isArray(role.bullets) || role.bullets.length < minimum) {
+    fail(`Experience content for ${employer} is incomplete: expected at least ${minimum} source bullets.`);
+  }
+}
+
 const requiredProjects = [
   "Relevant Job Finder",
   "Data Extraction & Analytics",
