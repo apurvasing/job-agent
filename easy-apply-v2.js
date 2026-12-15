@@ -27,6 +27,25 @@ async function main(){
     });
     return;
   }
+  if(args.has('--allow-one-preparation-retry')){
+    const jobId=valueAfter('--allow-one-preparation-retry');
+    if(!jobId) throw new Error('--allow-one-preparation-retry requires a LinkedIn job ID.');
+    await withBatchLock(async()=>{
+      const job=state.grantOnePreparationRetry(jobId,'Modlix');
+      console.log('ONE-TIME PREPARATION RETRY GRANTED\\n'+JSON.stringify({jobId:job.jobId,title:job.title,company:job.company,status:job.status,preparationAttempts:job.preparationAttempts},null,2));
+      console.log('Status remains NEEDS_INPUT. No job was re-queued, no LinkedIn page was opened, and no application was submitted.');
+    });
+    return;
+  }
+  if(args.has('--prepare-job')){
+    const jobId=valueAfter('--prepare-job');
+    if(!jobId) throw new Error('--prepare-job requires a LinkedIn job ID.');
+    await withBatchLock(async()=>{
+      const {prepareSpecific}=require('./v2-prepare-runner');
+      await prepareSpecific(jobId);
+    });
+    return;
+  }
   if(args.has('--retry-job')){
     const jobId=valueAfter('--retry-job');
     if(!jobId) throw new Error('--retry-job requires a LinkedIn job ID.');
@@ -119,7 +138,7 @@ async function main(){
     });
     return;
   }
-  console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --dashboard | --report csv|json|events | --recover-identity | --resume-job <jobId> | --retry-job <jobId> | --prepare --limit N | --run-ready --limit N | --batch | --inspect-form <jobId> | --inspect-pages <jobId> | --diagnose-identity <jobId>');
+  console.log('Usage: npm run easy-apply:v2 -- --scan | --status | --dashboard | --report csv|json|events | --recover-identity | --resume-job <jobId> | --allow-one-preparation-retry <jobId> | --retry-job <jobId> | --prepare-job <jobId> | --prepare --limit N | --run-ready --limit N | --batch | --inspect-form <jobId> | --inspect-pages <jobId> | --diagnose-identity <jobId>');
   console.log('--batch prepares and processes pending saved Easy Apply jobs sequentially (one worker at a time). It fills only verified fields, uploads the tailored CV and stops at final review; it never submits.');
 }
 main().catch(error=>{console.error('EASY APPLY V2 ERROR:',error.message);process.exitCode=1;});
