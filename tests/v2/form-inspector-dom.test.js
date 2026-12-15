@@ -69,13 +69,14 @@ test('recognizes a role dialog with nested Easy Apply form structure',async()=>{
  const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage();
-  await page.setContent(`<div role="dialog" aria-label="Application dialog"><h2>Apply to Modlix</h2>
+  await page.setContent(`<div role="dialog" aria-label="Application dialog"><h2>Apply to Modlix</h2><div>Page 2 of 5</div>
    <section class="jobs-easy-apply-form-section__container" aria-label="Contact info"><label for="mail">Email address*</label><input id="mail" type="email" required value="person@example.com"></section>
    <button>Next</button></div>`);
   const result=await page.evaluate(source=>eval(`(${source})(document)`),inspectEasyApplyDialog.toString());
   assert.equal(result.verified,true);
   assert.equal(result.fields.length,1);
   assert.equal(result.fields[0].label,'Email address*');
+  assert.equal(result.progress,'2 of 5');
  }finally{await browser.close();}
 });
 

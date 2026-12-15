@@ -25,6 +25,12 @@ To resume an interrupted application from a matching local checkpoint:\n\n    np
 
     npm run easy-apply:v2 -- --inspect-form <jobId>
 
+To inspect all pages while advancing manually, first open the matching LinkedIn job and Easy Apply modal in the dedicated Chrome profile, then run:
+
+    npm run easy-apply:v2 -- --inspect-pages <jobId>
+
+The inspector attaches to the existing job tab, records the current page, and waits for you to advance in LinkedIn and press Enter. It never clicks form controls. The local JSON report stores labels and field metadata only, not field values. It stops if the modal closes, the job identity changes, or the page cannot be verified.
+
 ## Batch behavior
 
 - `--scan` inventories saved jobs by scrolling the LinkedIn Saved Jobs feed and collecting visible cards encountered along the way.

@@ -11,7 +11,7 @@
 - `v2-question-policy.js`: deterministic screening-question classification; sensitive legal/demographic and unknown mandatory questions require candidate input.
 - `v2-easy-apply-worker.js`: guarded application modal detection, verified profile facts, CV upload proof, step checkpoints and manual handoff.
 - `v2-application-runner.js`: sequential job-bound worker with live identity checks and final-review checkpoint.
-- `v2-form-inspector.js`: read-only application form inspection.
+- `v2-form-inspector.js` / `v2-form-inspection-session.js`: read-only, manually advanced multi-page inspection with local metadata-only reports.
 - `v2-batch-lock.js`: exclusive lock for mutating CLI workflows.
 
 ## Remaining release work

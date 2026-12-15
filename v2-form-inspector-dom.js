@@ -44,7 +44,7 @@ function inspectEasyApplyDialog(document){
  const candidates=dialogs.map(dialog=>{
   const heading=tidy(dialog.querySelector('h1,h2,h3,[role="heading"]')?.innerText||dialog.getAttribute('aria-label'));
   const controls=visibleControls(dialog).filter(e=>e.type!=='hidden');
-  const progress=(tidy(dialog.innerText).match(/\b(\d+)\s*\/\s*(\d+)\s*pages?\b/i)||[]);
+  const progress=(tidy(dialog.innerText).match(/\b(?:page\s*)?(\d+)\s*(?:\/|of)\s*(\d+)\s*(?:pages?)?\b/i)||[]);
   const hasApplyHeading=/^apply\s+to\b/i.test(heading);
   const hasApplyClass=dialog.matches?.('.jobs-easy-apply-modal');
   const hasApplicationStructure=controls.length>0||progress.length>0||/contact info|resume|screening questions/i.test(dialog.innerText||'');
