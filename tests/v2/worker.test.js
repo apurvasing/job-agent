@@ -44,3 +44,11 @@ test('V2 worker can resume an existing LinkedIn application',()=>{
 test('V2 worker refuses mismatched or submitted checkpoints',()=>{
  assert.match(worker,/priorCheckpoint && \(String\(priorCheckpoint\.jobId\)!==String\(identity\.marker\) \|\| priorCheckpoint\.submitted===true\)/);
 });
+
+test('V2 worker retries the same loading application dialog before failing readiness',()=>{
+ assert.match(worker,/MODAL_REINSPECT_ATTEMPTS=16/);
+ assert.match(worker,/MODAL_REINSPECT_INTERVAL_MS=750/);
+ assert.match(worker,/x\.applyHeading\|\|x\.loading/);
+ assert.match(worker,/role="progressbar"/);
+ assert.match(worker,/never click Apply again while a loading\/application shell is present/);
+});
