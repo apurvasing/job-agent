@@ -78,3 +78,26 @@ test('recognizes a role dialog with nested Easy Apply form structure',async()=>{
   assert.equal(result.fields[0].label,'Email address*');
  }finally{await browser.close();}
 });
+
+test('resolves nested application fields through aria-labelledby and fieldset legend',async()=>{
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.setContent(\`<div role="dialog"><h2>Apply to Modlix</h2>
+   <div class="jobs-easy-apply-form-section__container">
+    <h3>Screening questions</h3>
+    <div data-test-form-element>
+     <span id="work-auth-label">Are you authorised to work in India?*</span>
+     <input type="text" aria-labelledby="work-auth-label" aria-required="true">
+    </div>
+    <fieldset><legend>Preferred location*</legend><input type="text" required></fieldset>
+   </div><button>Next</button></div>\`);
+  const result=await page.evaluate(source=>eval(\`(\${source})(document)\`),inspectEasyApplyDialog.toString());
+  assert.equal(result.verified,true);
+  assert.equal(result.fields[0].label,'Are you authorised to work in India?*');
+  assert.equal(result.fields[0].required,true);
+  assert.equal(result.fields[0].section,'Screening questions');
+  assert.equal(result.fields[1].label,'Preferred location*');
+  assert.equal(result.fields[1].required,true);
+ }finally{await browser.close();}
+});
