@@ -74,7 +74,7 @@ function upsertSavedJobs(jobs, options={}){
       record.status = 'NEEDS_INPUT';
       record.identityChanged = true;
     }
-    if(previous?.status === 'SUBMITTED') {
+    if(previous?.submitted === true || previous?.status === 'SUBMITTED') {
       record.status = 'SUBMITTED';
       record.submitted = true;
     }
