@@ -33,6 +33,9 @@ To resume an interrupted application from a matching local checkpoint:\n\n    np
 - Unknown mandatory fields, CAPTCHA, OTP, session expiry and ambiguous facts pause for user input. Preparation is capped at three attempts per job to prevent unbounded retry loops; resolve the issue before manually retrying.
 - Each completed step and resume file identity is checkpointed locally. Interrupted jobs with a verified checkpoint are marked PAUSED and can be resumed with `--resume-job`; jobs without a checkpoint require a safe preparation retry. Jobs already handed off at final review are excluded from repeat batch runs.
 - The user reviews the final page and submits manually. No final Submit, Send or confirmation control is automated.
+- All commands that mutate queue state or open LinkedIn browser pages share one exclusive batch lock; a second worker is rejected. Read-only status/report commands do not acquire the lock.
+- Duplicate LinkedIn job IDs are deduplicated by numeric ID. Submitted state remains immutable across later Saved Jobs refreshes.
+- CV preparation fails closed if the local master CV export omits the GitHub Projects section or any of its three named projects; no hardcoded project descriptions are substituted.
 - Three-tab concurrency is disabled until a live single-worker end-to-end test passes.
 
 ## Preparation acceptance criteria
