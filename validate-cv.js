@@ -174,6 +174,19 @@ if (missingProjects.length) {
   fail("GitHub Projects coverage incomplete. Missing: " + missingProjects.join(", "));
 }
 
+const requiredEducation = [
+  "Masters with Specialisation in Global Management",
+  "B.Tech, Computer Science"
+];
+const educationText = JSON.stringify(cv.education).toLowerCase();
+const missingEducation = requiredEducation.filter(item =>
+  master.toLowerCase().includes(item.toLowerCase()) &&
+  !educationText.includes(item.toLowerCase())
+);
+if (missingEducation.length) {
+  fail("Master education omitted: " + missingEducation.join(", "));
+}
+
 const requiredCertifications = [
   "Duke University Product Management",
   "Google Analytics",
@@ -195,6 +208,7 @@ if (!String(cv.github || "").includes("github.com/apurvasing")) {
 
 pass("All six master employers retained");
 pass("All three GitHub projects retained");
+pass("All master education entries retained");
 pass("All master certifications retained");
 pass("GitHub profile link retained");
 
