@@ -83,7 +83,7 @@ test('resolves nested application fields through aria-labelledby and fieldset le
  const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage();
-  await page.setContent(\`<div role="dialog"><h2>Apply to Modlix</h2>
+  await page.setContent(`<div role="dialog"><h2>Apply to Modlix</h2>
    <div class="jobs-easy-apply-form-section__container">
     <h3>Screening questions</h3>
     <div data-test-form-element>
@@ -91,8 +91,8 @@ test('resolves nested application fields through aria-labelledby and fieldset le
      <input type="text" aria-labelledby="work-auth-label" aria-required="true">
     </div>
     <fieldset><legend>Preferred location*</legend><input type="text" required></fieldset>
-   </div><button>Next</button></div>\`);
-  const result=await page.evaluate(source=>eval(\`(\${source})(document)\`),inspectEasyApplyDialog.toString());
+   </div><button>Next</button></div>`);
+  const result=await page.evaluate(source=>eval(`(${source})(document)`),inspectEasyApplyDialog.toString());
   assert.equal(result.verified,true);
   assert.equal(result.fields[0].label,'Are you authorised to work in India?*');
   assert.equal(result.fields[0].required,true);
