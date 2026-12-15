@@ -29,6 +29,7 @@ function compareJobIdentity(saved,live){
  };
 }
 // Candidate evidence improves diagnosis only; strict identity comparison remains authoritative.
+// Diagnostic employer verification is stricter than the legacy runner compatibility check.
 function compareDiagnosticIdentity(saved,live){
  const checks=compareJobIdentity(saved,live);
  const employerEvidencePass=!!String(saved.company||'').trim()&&
