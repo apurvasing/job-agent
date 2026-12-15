@@ -28,6 +28,7 @@ function compareJobIdentity(saved,live){
   employer:{saved:savedCompany,live:liveCompany,pass:employerPass}
  };
 }
+// Candidate evidence improves diagnosis only; strict identity comparison remains authoritative.
 function extractLiveJobIdentity(){
  const tidy=value=>String(value||'').replace(/\s+/g,' ').trim();
  const visible=element=>!!element.getClientRects().length&&
