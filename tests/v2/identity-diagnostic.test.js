@@ -60,11 +60,11 @@ test('read-only identity extractor finds job title and employer in LinkedIn top-
  const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage();
-  await page.setContent(\`<main>
+  await page.setContent(`<main>
    <h1></h1>
    <div class="job-details-jobs-unified-top-card__job-title">Product Manager - AI / B2B SaaS/Martech</div>
    <div class="job-details-jobs-unified-top-card__company-name">Acme Technologies</div>
-  </main>\`);
+  </main>`);
   const extracted=await page.evaluate(runner.extractLiveJobIdentity);
   const title=runner.selectIdentityCandidate(extracted.titleCandidates);
   const company=runner.selectIdentityCandidate(extracted.companyCandidates);
@@ -78,10 +78,10 @@ test('read-only identity extractor uses JobPosting metadata when visible title s
  const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage();
-  await page.setContent(\`<h1></h1>
+  await page.setContent(`<h1></h1>
    <script type="application/ld+json">
     {"@context":"https://schema.org","@type":"JobPosting","title":"Product Manager - AI / B2B SaaS/Martech","hiringOrganization":{"@type":"Organization","name":"Acme Technologies"}}
-   </script>\`);
+   </script>`);
   const extracted=await page.evaluate(runner.extractLiveJobIdentity);
   const title=runner.selectIdentityCandidate([
    ...extracted.titleCandidates,
@@ -103,6 +103,6 @@ test('identity diagnostic exposes candidate sources and retains strict title equ
  assert.match(implementation,/titleCandidates/);
  assert.match(implementation,/titleSource/);
  assert.match(implementation,/companySource/);
- assert.match(implementation,/liveTitle\\.toLowerCase\\(\\)===savedTitle\\.toLowerCase\\(\\)/);
- assert.match(implementation,/if\\(!identityChecks\\.title\\.pass\\)/);
+ assert.match(implementation,/liveTitle\.toLowerCase\(\)===savedTitle\.toLowerCase\(\)/);
+ assert.match(implementation,/if\(!identityChecks\.title\.pass\)/);
 });
