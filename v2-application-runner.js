@@ -46,8 +46,7 @@ function extractLiveJobIdentity(){
   '.job-details-jobs-unified-top-card__job-title',
   '.jobs-unified-top-card__job-title',
   '.job-details-jobs-unified-top-card__job-title-link',
-  'main h1',
-  'h1'
+  'main h1'
  ],'dom');
  const companyCandidates=collect([
   '.job-details-jobs-unified-top-card__company-name',
@@ -104,8 +103,7 @@ async function readLiveJobIdentity(page){
   ...extracted.structuredCandidates.filter(x=>x.kind==='title'),
   ...extracted.titleMetaCandidates];
  const companyCandidates=[...extracted.companyCandidates,
-  ...extracted.structuredCandidates.filter(x=>x.kind==='company'),
-  ];
+  ...extracted.structuredCandidates.filter(x=>x.kind==='company')];
  const title=selectIdentityCandidate(titleCandidates);
  const company=selectIdentityCandidate(companyCandidates);
  return {...extracted,title:title?.value||'',titleSource:title?.source||null,
