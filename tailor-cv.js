@@ -416,6 +416,37 @@ ${masterCV}
   }
 
   // -----------------------------
+  // 4A. Deterministic master-only fields
+  // -----------------------------
+  // The LLM may omit low-priority sections. Never let that delete factual
+  // source content: copy the GitHub projects directly from master_cv.txt.
+  const projectNames = [
+    "Relevant Job Finder",
+    "Data Extraction & Analytics",
+    "Form Filler Bots"
+  ];
+  const masterLines = masterCV.split(/\\r?\\n/).map(line => line.trim());
+  const projectStart = masterLines.findIndex(line => line.toUpperCase() === "GITHUB PROJECTS");
+  if (projectStart < 0) {
+    throw new Error("GITHUB PROJECTS section missing from master_cv.txt");
+  }
+  const projects = projectNames.map((name, index) => {
+    const start = masterLines.findIndex((line, i) => i > projectStart && line === name);
+    if (start < 0) throw new Error("Master CV project missing: " + name);
+    const nextNames = projectNames.slice(index + 1);
+    const stops = nextNames.map(next => masterLines.findIndex((line, i) => i > start && line === next)).filter(i => i >= 0);
+    const development = masterLines.findIndex((line, i) => i > start && line.startsWith("Development:"));
+    const endCandidates = [...stops, development].filter(i => i > start);
+    const end = endCandidates.length ? Math.min(...endCandidates) : masterLines.length;
+    const description = masterLines.slice(start + 1, end).filter(Boolean).join(" ").trim();
+    if (!description) throw new Error("Master CV project description missing: " + name);
+    return { name, description };
+  });
+  tailored.projects = projects;
+  const githubMatch = masterCV.match(/https?:\\/\\/github\\.com\\/[^\\s|]+|github\\.com\\/[^\\s|]+/i);
+  if (githubMatch) tailored.github = githubMatch[0];
+
+  // -----------------------------
   // 5. Basic integrity checks
   // -----------------------------
 
