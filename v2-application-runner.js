@@ -82,11 +82,10 @@ function extractLiveJobIdentity(){
   ...meta('meta[property="og:title"]','meta:og:title','title'),
   ...meta('meta[name="twitter:title"]','meta:twitter:title','title')
  ];
- const companyMeta=meta('meta[property="og:site_name"]','meta:og:site_name','company');
  const pageTitle=tidy(document.title).replace(/\s*[|–—-]\s*LinkedIn\s*$/i,'').trim();
  if(pageTitle)titleMeta.push({kind:'title',source:'document.title',value:pageTitle,visible:null});
  return {url:location.href,titleCandidates,companyCandidates,
-  structuredCandidates:structured,titleMetaCandidates:titleMeta,companyMetaCandidates:companyMeta};
+  structuredCandidates:structured,titleMetaCandidates:titleMeta};
 }
 function selectIdentityCandidate(candidates){
  return (candidates||[]).find(candidate=>candidate.value&&candidate.visible===true)||
