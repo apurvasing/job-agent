@@ -8,10 +8,61 @@ const {prepareIsolatedCV}=require('./v2-cv-preparer');
 const {run}=require('./v2-easy-apply-worker');
 const CDP=process.env.JOB_AGENT_CDP||'http://127.0.0.1:9222';
 const hash=s=>crypto.createHash('sha256').update(String(s)).digest('hex');
+function linkedInJobId(rawUrl){
+ try{
+  const url=new URL(rawUrl);
+  if(url.hostname.toLowerCase()!=='linkedin.com'&&!url.hostname.toLowerCase().endsWith('.linkedin.com'))return null;
+  return url.pathname.match(/\/jobs\/view\/(\d+)(?:\/|$)/)?.[1]||null;
+ }catch{return null;}
+}
+function compareJobIdentity(saved,live){
+ const savedId=String(saved.jobId||''),liveId=linkedInJobId(live.url);
+ const savedTitle=String(saved.title||''),liveTitle=String(live.title||'');
+ const savedCompany=String(saved.company||''),liveCompany=String(live.company||'');
+ const titlePass=liveTitle.toLowerCase()===savedTitle.toLowerCase();
+ const employerPass=!liveCompany||!savedCompany||liveCompany.toLowerCase().includes(savedCompany.toLowerCase())||
+  savedCompany.toLowerCase().includes(liveCompany.toLowerCase());
+ return {
+  jobId:{saved:savedId,live:liveId,pass:!!savedId&&liveId===savedId},
+  title:{saved:savedTitle,live:liveTitle,pass:titlePass},
+  employer:{saved:savedCompany,live:liveCompany,pass:employerPass}
+ };
+}
+async function readLiveJobIdentity(page){
+ return page.evaluate(()=>({
+  url:location.href,
+  title:(document.querySelector('h1')?.innerText||'').replace(/\s+/g,' ').trim(),
+  company:(document.querySelector('.job-details-jobs-unified-top-card__company-name,.jobs-unified-top-card__company-name')?.innerText||'').replace(/\s+/g,' ').trim()
+ }));
+}
 function atomic(file,value){
  const temp=file+'.'+process.pid+'.tmp';
  fs.writeFileSync(temp,JSON.stringify(value,null,2)+'\n',{mode:0o600});
  fs.renameSync(temp,file);
+}
+async function diagnoseJobIdentity(jobId){
+ if(!/^\d{6,20}$/.test(String(jobId||'')))throw new Error('A numeric LinkedIn job ID is required for identity diagnosis.');
+ // Read the queue file directly: state helpers may create directories or write
+ // audit/state metadata, which this diagnostic must never do.
+ const queue=JSON.parse(fs.readFileSync(path.join(state.ROOT,'queue.json'),'utf8'));
+ const saved=queue.jobs.find(job=>String(job.jobId)===String(jobId));
+ if(!saved)throw new Error('Job ID is not present in the saved V2 queue.');
+ if(linkedInJobId(saved.url)!==String(jobId))throw new Error('Saved URL is not a LinkedIn job URL matching the requested job ID.');
+ const browser=await chromium.connectOverCDP(CDP);
+ try{
+  const context=browser.contexts()[0];
+  if(!context)throw new Error('No Chrome context is available.');
+  const page=await context.newPage();
+  try{
+   await page.goto(saved.url,{waitUntil:'domcontentloaded',timeout:45000});
+   await page.waitForTimeout(1200);
+   const live=await readLiveJobIdentity(page);
+   const checks=compareJobIdentity(saved,live);
+   const result={savedUrl:saved.url,liveUrl:live.url,checks,allPassed:Object.values(checks).every(check=>check.pass)};
+   console.log('V2 READ-ONLY JOB IDENTITY DIAGNOSTIC\n'+JSON.stringify(result,null,2));
+   return result;
+  }finally{if(!page.isClosed())await page.close().catch(()=>{});}
+ }finally{await browser.close().catch(()=>{});}
 }
 async function runReadyApplications(options={}){
  const limit=Math.max(1,Math.min(1000,Number(options.limit)||1000));
@@ -41,15 +92,13 @@ async function runReadyApplications(options={}){
    try{
     await page.goto('https://www.linkedin.com/jobs/view/'+job.jobId+'/',{waitUntil:'domcontentloaded',timeout:45000});
     await page.waitForTimeout(1200);
-    const live=await page.evaluate(()=>({
-     url:location.href,title:(document.querySelector('h1')?.innerText||'').replace(/\s+/g,' ').trim(),
-     company:(document.querySelector('.job-details-jobs-unified-top-card__company-name,.jobs-unified-top-card__company-name')?.innerText||'').replace(/\s+/g,' ').trim()
-    }));
-    if(!new RegExp('/jobs/view/'+job.jobId+'(?:/|$)').test(new URL(live.url).pathname))
+    const live=await readLiveJobIdentity(page);
+    const identityChecks=compareJobIdentity(job,live);
+    if(!identityChecks.jobId.pass)
       throw new Error('Active tab does not match queued LinkedIn job ID.');
-    if(live.title.toLowerCase()!==job.title.toLowerCase())
+    if(!identityChecks.title.pass)
       throw new Error('Live job title mismatch; refusing to open application.');
-    if(live.company&&job.company&&!live.company.toLowerCase().includes(job.company.toLowerCase())&&!job.company.toLowerCase().includes(live.company.toLowerCase()))
+    if(!identityChecks.employer.pass)
       throw new Error('Live employer mismatch; refusing to open application.');
     const provider=(_base,_identity,_state)=>{
      const cv=prepareIsolatedCV(__dirname,{...job,jobDescription:description});
@@ -79,4 +128,4 @@ async function runReadyApplications(options={}){
   console.log('Safety boundary: no final Submit/Send/confirmation control was clicked.');
  }finally{await browser.close().catch(()=>{});}
 }
-module.exports={runReadyApplications};
+module.exports={runReadyApplications,diagnoseJobIdentity,compareJobIdentity,linkedInJobId,readLiveJobIdentity};
