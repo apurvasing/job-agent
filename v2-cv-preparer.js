@@ -3,7 +3,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const cp = require('node:child_process');
 const { inspectPdf } = require('./v2-pdf-quality');
+const crypto = require('node:crypto');
 const PRIVATE_FILES = ['master_cv.txt','profile.json'];
+const CV_PIPELINE_VERSION = '2026-12-15-orange-master-v2';
 const PIPELINE = ['tailor-cv.js','audit-cv.js','validate-cv.js','generate-cv.js'];
 const safe = value => String(value||'').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_+|_+$/g,'');
 
@@ -18,11 +20,17 @@ function prepareIsolatedCV(repoRoot, job) {
   const manifestPath=path.join(work,'current_job.json');
   let previous=null;
   if(fs.existsSync(manifestPath)) { try { previous=JSON.parse(fs.readFileSync(manifestPath,'utf8')); } catch {} }
+  const masterHash = crypto.createHash('sha256')
+    .update(fs.readFileSync(path.join(repoRoot,'master_cv.txt')))
+    .update(fs.readFileSync(path.join(repoRoot,'profile.json')))
+    .digest('hex');
   const same=previous && previous.jobId===String(job.jobId) && previous.title===job.title &&
-    previous.company===job.company && previous.description===job.jobDescription;
+    previous.company===job.company && previous.description===job.jobDescription &&
+    previous.cvPipelineVersion===CV_PIPELINE_VERSION && previous.masterHash===masterHash;
   for(const name of [...PRIVATE_FILES,...PIPELINE]) fs.copyFileSync(path.join(repoRoot,name),path.join(work,name));
   if(!same) fs.writeFileSync(manifestPath,JSON.stringify({jobId:String(job.jobId),company:job.company,
-    title:job.title,description:job.jobDescription,sourceUrl:job.sourceUrl,capturedAt:job.capturedAt,submitted:false},null,2)+'\n',{mode:0o600});
+    title:job.title,description:job.jobDescription,sourceUrl:job.sourceUrl,capturedAt:job.capturedAt,
+    cvPipelineVersion:CV_PIPELINE_VERSION,masterHash,submitted:false},null,2)+'\n',{mode:0o600});
   const cvFile=path.join(work,'tailored_cv.json'), auditFile=path.join(work,'cv_audit.json');
   const pdf=path.join(work,'CV',safe(job.company),safe(job.title),'Apurva_Singh_CV.pdf');
   if(same && [cvFile,auditFile,pdf].every(f=>fs.existsSync(f))) {
