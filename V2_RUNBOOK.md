@@ -30,7 +30,7 @@ To resume an interrupted application from a matching local checkpoint:\n\n    np
 - `--scan` inventories saved jobs by scrolling the LinkedIn Saved Jobs feed and collecting visible cards encountered along the way.
 - `--batch` refreshes that inventory first, then prepares all eligible pending saved Easy Apply jobs and processes ready applications sequentially (one worker at a time).
 - The worker verifies job ID, title and employer, fills only verified profile/compensation facts, uploads the tailored two-page CV with positive file/UI checks, and advances only intermediate Next/Continue/Review steps.
-- Unknown mandatory fields, CAPTCHA, OTP, session expiry and ambiguous facts pause for user input.
+- Unknown mandatory fields, CAPTCHA, OTP, session expiry and ambiguous facts pause for user input. Preparation is capped at three attempts per job to prevent unbounded retry loops; resolve the issue before manually retrying.
 - Each completed step and resume file identity is checkpointed locally. Interrupted jobs with a verified checkpoint are marked PAUSED and can be resumed with `--resume-job`; jobs without a checkpoint require a safe preparation retry. Jobs already handed off at final review are excluded from repeat batch runs.
 - The user reviews the final page and submits manually. No final Submit, Send or confirmation control is automated.
 - Three-tab concurrency is disabled until a live single-worker end-to-end test passes.
