@@ -40,3 +40,7 @@ test('V2 worker persists per-step checkpoints without a submitted flag',()=>{
 test('V2 worker can resume an existing LinkedIn application',()=>{
  assert.match(worker,/Continue application\|Resume application/);
 });
+
+test('V2 worker refuses mismatched or submitted checkpoints',()=>{
+ assert.match(worker,/priorCheckpoint && \(String\(priorCheckpoint\.jobId\)!==String\(identity\.marker\) \|\| priorCheckpoint\.submitted===true\)/);
+});
