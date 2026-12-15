@@ -118,7 +118,7 @@ function retryJob(jobId){
   if(job.submitted===true||job.status==='SUBMITTED') throw new Error('Submitted applications cannot be retried.');
   if(job.saved!==true||job.easyApply!==true||job.expired===true||job.alreadyApplied===true)
     throw new Error('Only saved, active, not-yet-applied Easy Apply jobs can be retried.');
-  if(!/^\\d{6,20}$/.test(String(job.jobId))||!clean(job.title)||!clean(job.company))
+  if(!/^\d{6,20}$/.test(String(job.jobId))||!clean(job.title)||!clean(job.company))
     throw new Error('Job identity is incomplete; refusing retry.');
   job.status='PENDING';
   job.details='Manually re-queued for a safe preparation retry.';
