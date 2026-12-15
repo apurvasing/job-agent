@@ -43,7 +43,8 @@ function upsertSavedJobs(jobs, options={}){
     seen.add(jobKey(source));
     const jobId = jobKey(source);
     const previous = byId.get(jobId);
-    const fingerprint = hash([jobId,clean(source.title).toLowerCase(),clean(source.company).toLowerCase(),String(source.url)].join('|'));
+    const fingerprint = hash([jobId,clean(source.title).toLowerCase(),clean(source.company).toLowerCase()].join('|'));
+    // LinkedIn tracking parameters, locale paths and trailing slashes are not job identity.
     const sameIdentity = !!previous && previous.fingerprint === fingerprint;
     // Keep job-specific capture/CV/checkpoint metadata only when the LinkedIn
     // identity is unchanged. A changed title/company/URL must not reuse stale JD data.
@@ -92,6 +93,24 @@ function upsertSavedJobs(jobs, options={}){
   queue.jobs = [...byId.values()].sort((a,b)=>a.jobId.localeCompare(b.jobId));
   return saveQueue(queue);
 }
+function recoverIdentityChanges(){
+  const queue=loadQueue();
+  const recovered=[];
+  for(const job of queue.jobs){
+    if(job.status!=='NEEDS_INPUT'||job.identityChanged!==true) continue;
+    if(job.submitted===true||job.status==='SUBMITTED') throw new Error('Refusing to recover a submitted job.');
+    if(!/^\\d{6,20}$/.test(String(job.jobId))||!clean(job.title)||!clean(job.company))
+      throw new Error('Refusing recovery: a job is missing a verified ID, title, or employer.');
+    job.status=(job.easyApply===true&&!job.expired&&!job.alreadyApplied&&job.saved===true)?'PENDING':'SKIPPED';
+    job.details=job.status==='PENDING'?'Recovered after confirming current Saved Jobs identity; preparation has not started.':'Not eligible for Easy Apply processing after identity recovery.';
+    delete job.identityChanged;
+    job.updatedAt=new Date().toISOString();
+    atomicWrite(path.join(ROOT,'jobs',job.jobId,'job.json'),job);
+    recovered.push({jobId:job.jobId,status:job.status});
+  }
+  saveQueue(queue);
+  return recovered;
+}
 function updateStatus(jobId,status,details={}){
   if(!STATUSES.has(status)) throw new Error('Unsupported V2 status: '+status);
   const queue=loadQueue(), job=queue.jobs.find(item=>item.jobId===String(jobId));
@@ -114,4 +133,4 @@ function summary(){
   for(const job of queue.jobs) counts[job.status]=(counts[job.status]||0)+1;
   return {root:ROOT,total:queue.jobs.length,counts,jobs:queue.jobs};
 }
-module.exports={ROOT,STATUSES,loadQueue,saveQueue,upsertSavedJobs,updateStatus,summary};
+module.exports={ROOT,STATUSES,loadQueue,saveQueue,upsertSavedJobs,updateStatus,recoverIdentityChanges,summary};
