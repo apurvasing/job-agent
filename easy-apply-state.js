@@ -19,6 +19,13 @@ function atomicWrite(file, value){
   fs.writeFileSync(temp, JSON.stringify(value,null,2)+'\n', {mode:0o600});
   fs.renameSync(temp,file);
 }
+function appendAudit(event,job,details={}){
+  ensureRoot();
+  const record={timestamp:new Date().toISOString(),event:String(event).slice(0,60),
+    jobId:String(job.jobId),title:clean(job.title).slice(0,160),company:clean(job.company).slice(0,120),
+    status:String(job.status||''),reason:clean(details.note||'').slice(0,240)};
+  fs.appendFileSync(path.join(ROOT,'audit.jsonl'),JSON.stringify(record)+'\\n',{mode:0o600});
+}
 function jobKey(job){
   const id = String(job.jobId || '').match(/^\d{6,20}$/)?.[0];
   if(!id) throw new Error('A verified LinkedIn numeric job ID is required.');
@@ -166,10 +173,18 @@ function updateStatus(jobId,status,details={}){
   saveQueue(queue);
   return job;
 }
+function auditEvents(){
+  ensureRoot();
+  const file=path.join(ROOT,'audit.jsonl');
+  if(!fs.existsSync(file))return [];
+  return fs.readFileSync(file,'utf8').split('\\n').filter(Boolean).slice(-5000).map(line=>{
+    try{return JSON.parse(line);}catch{return null;}
+  }).filter(Boolean);
+}
 function summary(){
   const queue=loadQueue(), counts={};
   for(const status of STATUSES) counts[status]=0;
   for(const job of queue.jobs) counts[job.status]=(counts[job.status]||0)+1;
   return {root:ROOT,total:queue.jobs.length,counts,jobs:queue.jobs};
 }
-module.exports={ROOT,STATUSES,loadQueue,saveQueue,upsertSavedJobs,updateStatus,recoverIdentityChanges,retryJob,resumeJob,summary};
+module.exports={ROOT,STATUSES,loadQueue,saveQueue,upsertSavedJobs,updateStatus,recoverIdentityChanges,retryJob,resumeJob,auditEvents,summary};
