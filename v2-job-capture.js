@@ -1,10 +1,10 @@
 'use strict';
 const { chromium } = require('playwright');
 const CDP = process.env.JOB_AGENT_CDP || 'http://127.0.0.1:9222';
-const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
+const normalize = value => String(value || '').replace(/\s+/g, ' ').trim();
 
 async function captureLinkedInJob(job) {
-  if (!/^\\d{6,20}$/.test(String(job.jobId || ''))) throw new Error('Verified LinkedIn job ID required.');
+  if (!/^\d{6,20}$/.test(String(job.jobId || ''))) throw new Error('Verified LinkedIn job ID required.');
   const browser = await chromium.connectOverCDP(CDP);
   let page;
   try {
@@ -23,7 +23,7 @@ async function captureLinkedInJob(job) {
     await page.waitForTimeout(700);
     const captured = await page.evaluate(() => {
       const visible = e => !!e && !!e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
-      const tidy = v => String(v || '').replace(/\\s+/g, ' ').trim();
+      const tidy = v => String(v || '').replace(/\s+/g, ' ').trim();
       const titleSelectors = ['h1','[class*="job-title"]','[data-test-job-title]'];
       const titleNodes = titleSelectors.flatMap(selector => [...document.querySelectorAll(selector)]).filter(visible);
       const title = tidy(titleNodes.map(el => el.innerText || el.textContent).find(Boolean) || '');
