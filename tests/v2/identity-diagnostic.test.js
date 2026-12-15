@@ -106,3 +106,23 @@ test('identity diagnostic exposes candidate sources and retains strict title equ
  assert.match(implementation,/liveTitle\.toLowerCase\(\)===savedTitle\.toLowerCase\(\)/);
  assert.match(implementation,/if\(!identityChecks\.title\.pass\)/);
 });
+
+
+test('identity extractor does not mistake a generic global heading for the job title',async()=>{
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.setContent(`<h1>Jobs</h1>
+   <script type="application/ld+json">
+    {"@type":"JobPosting","title":"Product Manager - AI / B2B SaaS/Martech"}
+   </script>`);
+  const extracted=await page.evaluate(runner.extractLiveJobIdentity);
+  const title=runner.selectIdentityCandidate([
+   ...extracted.titleCandidates,
+   ...extracted.structuredCandidates.filter(x=>x.kind==='title'),
+   ...extracted.titleMetaCandidates
+  ]);
+  assert.equal(title.value,'Product Manager - AI / B2B SaaS/Martech');
+  assert.equal(title.source,'jsonld:JobPosting.title');
+ }finally{await browser.close();}
+});
