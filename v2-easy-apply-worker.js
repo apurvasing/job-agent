@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const {classifyQuestion}=require('./v2-question-policy');
+const {normalizeIndianMobilePhone,verifyIndianMobileFillResult,assessIndianMobilePrefill,isIndiaPlus91Code}=require('./v2-indian-phone');
 const linkedinUI=require('./linkedin-easy-apply-shared');
 const pause=p=>p.waitForTimeout(550);
 const MODAL_REINSPECT_ATTEMPTS=16;
@@ -174,6 +175,29 @@ async function run(page,base,identity,state,save,prepareForJob){
   const current=await modal(page);
   if(!current.root){result.reason='Modal closed unexpectedly';break;}
   const r=current.root,inputs=await fields(r),filled=[],unresolved=[];
+  const mobileFields=inputs.filter(f=>/\bmobile\b/i.test(f.label));
+  let phoneCodeReady=true;
+  if(mobileFields.length&&profile.phone){
+   const phoneCodeFields=inputs.filter(f=>f.type==='select-one'&&/phone country code/i.test(f.label));
+   if(phoneCodeFields.length!==1){
+    phoneCodeReady=false;
+    unresolved.push('Could not uniquely verify the separate +91 phone country code.');
+   }else{
+    const codeField=phoneCodeFields[0];
+    let codeState=await linkedinUI.readSelectState(r,codeField.i);
+    const isIndia91=state=>!!state&&isIndiaPlus91Code(state.label)&&
+     (state.value==='+91'||/^\+91\b/.test(state.label)||/^\+91\b/.test(state.value)||/\bindia\b/i.test(state.label));
+    if(!isIndia91(codeState)&&(!codeState?.value||linkedinUI.placeholderOption(codeState.label))){
+     const selected=await linkedinUI.selectUniqueOption(r,codeField.i,
+      o=>isIndiaPlus91Code(o.text),{timeout:5000});
+     if(selected.status==='selected')codeState=selected.state;
+    }
+    if(!isIndia91(codeState)){
+     phoneCodeReady=false;
+     unresolved.push('Separate phone country code is not verified as India +91.');
+    }
+   }
+  }
   for(const f of inputs){
    if(f.type==='file'||f.type==='checkbox'||f.type==='radio'||f.type==='select-one')continue;
    const key=norm(f.label).replace(/\s*\*$/,'');
@@ -182,20 +206,34 @@ async function run(page,base,identity,state,save,prepareForJob){
     unresolved.push('Candidate must answer '+(f.label||'an unlabeled sensitive question'));
     continue;
    }
-   const val=person[key] ?? verifiedScreeningValue(f.label,f.type);
+   let val=person[key] ?? verifiedScreeningValue(f.label,f.type);
+   const isMobileField=/\bmobile\b/i.test(f.label);
+   if(isMobileField&&person[key]){
+    if(!phoneCodeReady){continue;}
+    val=normalizeIndianMobilePhone(person[key]);
+    if(!val){unresolved.push('Verified Indian mobile number is invalid or ambiguous; candidate review required.');continue;}
+   }
    if(!val){if(f.required&&!f.value)unresolved.push(f.label||'Unlabelled required field');continue;}
    if(f.value){
+    if(isMobileField){
+     const prefill=assessIndianMobilePrefill(val,f.value);
+     if(prefill==='keep')continue;
+     if(prefill==='conflict'){unresolved.push('Conflicting '+f.label);continue;}
+     // Same verified number is present in a country-prefixed/trunk format;
+     // rewrite it to the ten national digits required by this field.
+    }else{
     const digits=x=>String(x||'').replace(/\D/g,'');
     const phone=/phone|mobile/i.test(f.label);
     const equivalent=phone?(digits(f.value).length>=10&&digits(val).length>=10&&digits(f.value).slice(-10)===digits(val).slice(-10)):norm(f.value)===norm(val);
     if(!equivalent)unresolved.push('Conflicting '+f.label);
     continue;
+    }
    }
    if(await linkedinUI.fieldLocator(r,f.i).count()!==1)continue;
    try{
     const fill=await linkedinUI.fillVerifiedTextField(page,r,f,val,{typingDelayMs:110,timeoutMs:16000,pauseMs:550});
-    if(fill.status==='verified')filled.push(f.label);
-    else unresolved.push('Not retained: '+f.label);
+    if(fill.status==='verified'&&(!isMobileField||verifyIndianMobileFillResult(val,fill)))filled.push(f.label);
+    else unresolved.push(isMobileField?'Mobile number read-back did not match the verified national number.':'Not retained: '+f.label);
    }catch(e){unresolved.push(f.label+': '+String(e.message).split('\\n')[0].slice(0,70));}
   }
   let upload='not-verified';
@@ -308,4 +346,4 @@ async function run(page,base,identity,state,save,prepareForJob){
   ? 'review-needed' : 'blocked';
  return result;
 }
-module.exports={run};
+module.exports={run,normalizeIndianMobilePhone,verifyIndianMobileFillResult};
