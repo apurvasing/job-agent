@@ -52,3 +52,10 @@ test('V2 worker retries the same loading application dialog before failing readi
  assert.match(worker,/role="progressbar"/);
  assert.match(worker,/never click Apply again while a loading\/application shell is present/);
 });
+
+test('V2 worker resolves accessible labels and fieldset legends for nested controls',()=>{
+ assert.match(worker,/getAttribute\('aria-labelledby'\)/);
+ assert.match(worker,/getElementById\(id\)/);
+ assert.match(worker,/querySelector\('legend'\)/);
+ assert.match(worker,/section:section\.slice\(0,100\)/);
+});
