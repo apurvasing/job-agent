@@ -1,0 +1,20 @@
+# Local candidate data and application sessions
+.env
+.env.*
+!.env.example
+profile.json
+master_cv.txt
+screening_answers.json
+current_job.json
+tailored_cv.json
+cv_audit.json
+CV/
+sessions/
+application_sessions/
+reports/
+*.log
+node_modules/
+.DS_Store
+
+kula-answers.json
+kula-details.json

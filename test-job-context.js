@@ -1,0 +1,18 @@
+'use strict';
+const assert = require('assert/strict');
+const fs = require('fs');
+const {createJobContext, saveJobContext, loadJobContext, bindPortal, assertJobIdentity} = require('./job-context');
+const job = {source:'LinkedIn',sourceUrl:'https://www.linkedin.com/jobs/view/123/',sourceJobId:'123',company:'Example Inc',title:'Product Manager',description:'Product strategy, roadmap, customer needs and cross-functional engineering delivery. '.repeat(3)};
+const a = createJobContext(job);
+assert.equal(a.submitted, false);
+assert.equal(a.jdSha256.length, 64);
+const f = saveJobContext(a);
+assert.equal(loadJobContext(a.id).description, job.description.trim());
+const b = bindPortal(a, 'https://example.com/careers/apply');
+assert.equal(b.portalUrl, 'https://example.com/careers/apply');
+assertJobIdentity(b, {id:a.id,company:'Example Inc',title:'Product Manager'});
+assert.throws(()=>assertJobIdentity(b,{company:'Different Inc'}),/mismatch/);
+assert.throws(()=>createJobContext({...job,description:'short'}),/too short/);
+assert.throws(()=>saveJobContext({...a,submitted:true}),/Submission/);
+fs.unlinkSync(f);
+console.log('PASS: job context persistence, integrity, portal binding and no-submit guardrails');

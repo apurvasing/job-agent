@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const readline = require("readline/promises");
 const { stdin, stdout } = require("process");
 const ANSWERS_FILE = "screening_answers.json";
+const { loadCheckpoint, saveCheckpoint, validateProgress } = require("./linkedin-checkpoint");
 function questionKey(s) { return String(s).toLowerCase().replace(/\*/g, "").replace(/\s+/g, " ").trim().replace(/[?.!]+$/, ""); }
 function loadAnswers() {
   if (!fs.existsSync(ANSWERS_FILE)) return {};
@@ -97,14 +98,23 @@ const resumePath = path.resolve(
 }
 
 
-async function uploadTailoredResume(page) {
+async function uploadTailoredResume(page, isApplicationControl) {
   // Determine whether this is the active resume step before touching local files.
   const state = await page.evaluate(() => {
-    const text = document.body.innerText || "";
-    return {
-      isResumeStep: /(?:^|\n)\s*Resume\s*\*?\s*(?:\n|$)/i.test(text) &&
-        /select or upload (?:a )?resume/i.test(text)
-    };
+    // Only inspect the application text before LinkedIn's underlying job page.
+    // The alert "Resume uploaded successfully" does NOT establish correct CV
+    // selection, and must never by itself trigger a successful upload result.
+    const lines=(document.body.innerText||"").split(/\n/).map(x=>x.trim()).filter(Boolean);
+    const idx=lines.findIndex((x,i)=>i<=3&&/^apply to\s+.+$/i.test(x));
+    const boundary=idx>=0?lines.findIndex((x,i)=>i>idx&&
+      /^(?:\d+\s+notifications?|people you can reach out to|about the job)$/i.test(x)):-1;
+    const part=idx<0?[]:lines.slice(idx+1,boundary>idx?boundary:Math.min(idx+90,lines.length));
+    const resumeLabel=part.some(x=>
+      /^(?:resume(?:\s*\/\s*cv)?|your resume|upload (?:a|your)?\s*resume)(?:\s*[*:]|\s*\((?:required|optional)\))?$/i.test(x));
+    const uploadPrompt=part.some(x=>
+      /select or upload (?:a )?resume|upload (?:a |your )?resume|upload (?:a |your )?cv|choose file|browse files?/i.test(x));
+    return {isResumeStep:resumeLabel||uploadPrompt,
+      resumeLabel,uploadPrompt};
   });
   if (!state.isResumeStep) return { resumePage: false, uploaded: false };
 
@@ -125,7 +135,8 @@ async function uploadTailoredResume(page) {
   let uploadInput = null;
   for (let i = 0; i < await controls.count(); i++) {
     const control = controls.nth(i);
-    if (!(await control.isVisible().catch(() => false))) continue;
+    if (!(await control.isVisible().catch(() => false)) ||
+        !(await isApplicationControl(control))) continue;
     try {
       const [chooser] = await Promise.all([
         page.waitForEvent("filechooser", { timeout: 5000 }),
@@ -236,6 +247,30 @@ async function uploadTailoredResume(page) {
       norm(currentTitle[1]) !== norm(job.company)) {
     throw new Error(`JOB MISMATCH: browser=${await page.title()} [${pageJobId || "no id"}] vs prepared=${job.title} | ${job.company} [${savedJobId || "no id"}]. Upload blocked.`);
   }
+  // Verify the prepared CV/audit even when resuming beyond the resume page.
+  // Browser state is authoritative; a checkpoint never authorizes skipping
+  // steps, filling stale form fields, or assuming an uploaded CV is correct.
+  const { resumePath: checkpointPdf } = getTailoredResumePath();
+  const priorState = loadCheckpoint(job, checkpointPdf);
+  if (priorState.mismatch) console.log("IGNORING STALE CHECKPOINT:",priorState.mismatch);
+  else if (priorState.checkpoint) {
+    const c=priorState.checkpoint;
+    console.log("SAVED APPLICATION CHECKPOINT:",c.step+"/"+c.total,
+      "|",c.status,"|",c.updatedAt);
+  } else {
+    console.log("NO SAVED APPLICATION CHECKPOINT — WILL CAPTURE LIVE LINKEDIN PROGRESS");
+  }
+  function recordProgress(progress,status='IN_PROGRESS',note='') {
+    const { record, filename } = saveCheckpoint(job,checkpointPdf,progress,status,note);
+    console.log("CHECKPOINT SAVED:",record.step+"/"+record.total,"|",record.status);
+    return record;
+  }
+  function progressFromVerifiedState(state) {
+    const m=String(state?.progress||"").match(/^(\d+)\s*\/\s*(\d+)\s+pages?$/i);
+    if(!m)throw new Error("Cannot checkpoint: application page progress not positively identified.");
+    return validateProgress({step:Number(m[1]),total:Number(m[2])});
+  }
+
   function expectedCompensationLPA() {
     const location = String(job.location || job.jobLocation || "").toLowerCase();
     const ncr = /gurugram|gurgaon|delhi|noida|faridabad|ghaziabad|ncr/.test(location);
@@ -249,30 +284,120 @@ async function uploadTailoredResume(page) {
                : profile.compensation.expectedOtherLocations;
   }
 
+  // The page may expose Easy Apply as an inline application (without a
+  // role=dialog or HTML form). Verify its heading, company and progress
+  // before ANY field editing or step navigation.
+  async function verifiedApplicationState() {
+    const state=await page.evaluate(expectedCompany=>{
+      const normalize=t=>String(t||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+      const visible=e=>!!e&&e.getClientRects().length>0&&
+        getComputedStyle(e).visibility!=='hidden';
+      const lines=(document.body?.innerText||'').split(/\n/)
+        .map(x=>x.trim()).filter(Boolean).slice(0,45);
+      const idx=lines.findIndex((x,i)=>i<=3&&/^apply to\s+.+$/i.test(x));
+      const heading=idx>=0?lines[idx]:'';
+      const company=heading.replace(/^apply to\s+/i,'').trim();
+      const content=idx>=0?lines.slice(idx+1,idx+20):[];
+      const progress=content.find(x=>/^\d+\s*\/\s*\d+\s+pages?$/i.test(x))||'';
+      const section=content.find(x=>
+        /^(contact info|contact information|resume|additional questions|screening questions|review|work experience|education)(?:\s*[*:]|\s*\((?:required|optional)\))?$/i.test(x))||'';
+      // Later Easy Apply pages can rename or omit the section heading.
+      // Validate the exact employer and application-only navigation instead.
+      const hs=[...document.querySelectorAll('h1,h2,h3,[role="heading"]')].filter(visible);
+      const app=hs.find(e=>normalize(e.innerText)===normalize('Apply to '+expectedCompany));
+      const after=(a,b)=>!!a&&!!b&&!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
+      const background=hs.find(e=>app&&after(app,e)&&
+        /^(?:\d+\s+notifications?|people you can reach out to|about the job|set alert for similar jobs)$/i.test((e.innerText||'').trim()));
+      const inApp=e=>!!(app&&background&&after(app,e)&&after(e,background));
+      const navigation=[...document.querySelectorAll('button')]
+        .filter(e=>visible(e)&&inApp(e)&&/^(next|review|submit application)$/i.test((e.innerText||'').trim()))
+        .map(e=>(e.innerText||'').trim());
+      const p=progress.match(/^(\d+)\s*\/\s*(\d+)\s+pages?$/i);
+      const validProgress=!!p&&Number(p[1])>=1&&Number(p[1])<=Number(p[2])&&Number(p[2])<=20;
+      const inline=!!heading&&normalize(company)===normalize(expectedCompany)&&
+        validProgress&&!!app&&!!background&&navigation.length>0;
+      // Preserve support for older LinkedIn forms that have an explicit
+      // accessible modal and a progress indicator.
+      const modal=[...document.querySelectorAll('[role="dialog"],[aria-modal="true"],.jobs-easy-apply-modal')]
+        .filter(visible).some(root=>{
+          const t=root.innerText||'';
+          return normalize(t).includes(normalize('Apply to '+expectedCompany))&&
+            /\d+\s*\/\s*\d+\s+pages?/i.test(t)&&
+            !!root.querySelector('input,select,textarea');
+        });
+      return {ready:inline||modal,inline,modal,heading,progress,section:section||'(unrecognized)',navigation};
+    },job.company);
+    const liveId=(page.url().match(/\/jobs\/view\/(\d+)/)||[])[1];
+    const liveTitle=(await page.title()).split('|').map(x=>x.trim());
+    if(liveId!==savedJobId||norm(liveTitle[0])!==norm(job.title)||
+       norm(liveTitle[1])!==norm(job.company))
+      throw new Error('JOB CHANGED during Easy Apply. No further fields touched.');
+    return state;
+  }
+
+  // Only act on visible inputs belonging to the currently open application,
+  // never an unrelated LinkedIn search/filter/profile field in the background.
+  async function isApplicationControl(locator) {
+    return locator.evaluate((el,company)=>{
+      const normalize=t=>String(t||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+      const visible=e=>!!e&&e.getClientRects().length>0&&
+        getComputedStyle(e).visibility!=='hidden';
+      if(!visible(el))return false;
+      const modal=el.closest('[role="dialog"],[aria-modal="true"],.jobs-easy-apply-modal');
+      if(modal&&normalize(modal.innerText).includes(normalize('Apply to '+company)))return true;
+      const hs=[...document.querySelectorAll('h1,h2,h3,[role="heading"]')].filter(visible);
+      const app=hs.find(e=>normalize(e.innerText)===normalize('Apply to '+company));
+      const after=(a,b)=>!!a&&!!b&&!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
+      const background=hs.find(e=>app&&after(app,e)&&
+        /^(?:\d+\s+notifications?|people you can reach out to|about the job|set alert for similar jobs)$/i.test((e.innerText||'').trim()));
+      return !!(app&&background&&after(app,el)&&after(el,background));
+    },job.company).catch(()=>false);
+  }
+
+  // The LinkedIn job page also has unrelated "Next" buttons for carousels.
+  // Locate only a control that appears after the application heading and
+  // before the underlying job page. Stop if no unique control is found.
+  async function applicationButton(label,{allowDisabled=false}={}) {
+    const diagnostic=await page.locator('button').evaluateAll((buttons,args)=>{
+      const normalize=t=>String(t||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+      const visible=e=>!!e&&e.getClientRects().length>0&&
+        getComputedStyle(e).visibility!=='hidden';
+      const headings=[...document.querySelectorAll('h1,h2,h3,[role="heading"]')]
+        .filter(visible);
+      const appHeading=headings.find(e=>
+        normalize(e.innerText)===normalize('Apply to '+args.company));
+      const after=(a,b)=>!!a&&!!b&&!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
+      const background=headings.find(e=>appHeading&&after(appHeading,e)&&
+        /^(?:\d+\s+notifications?|people you can reach out to|about the job|set alert for similar jobs)$/i.test((e.innerText||'').trim()));
+      const indices=[];
+      for(let i=0;i<buttons.length;i++){
+        const b=buttons[i];
+        if(!visible(b)||!args.allowDisabled&&(b.disabled||b.getAttribute('aria-disabled')==='true'))continue;
+        if((b.innerText||'').trim().toLowerCase()!==args.label.toLowerCase())continue;
+        if(b.getAttribute('data-testid')==='pagination-controls-next-button-visible')continue;
+        const modal=b.closest('[role="dialog"],[aria-modal="true"],.jobs-easy-apply-modal');
+        const inModal=modal&&normalize(modal.innerText).includes(normalize('Apply to '+args.company));
+        const inInline=appHeading&&background&&after(appHeading,b)&&after(b,background);
+        if(inModal||inInline)indices.push(i);
+      }
+      return {indices,heading:appHeading?.innerText?.trim().slice(0,90)||'',
+        backgroundHeading:background?.innerText?.trim().slice(0,90)||'',
+        matches:buttons.filter(b=>visible(b)&&(b.innerText||'').trim().toLowerCase()===args.label.toLowerCase()).length};
+    },{label,company:job.company,allowDisabled});
+    if(diagnostic.indices.length!==1){
+      if(diagnostic.matches>0||diagnostic.indices.length>0)
+        console.log('APPLICATION CONTROL NOT UNIQUE:',label,JSON.stringify(diagnostic));
+      return null;
+    }
+    return page.locator('button').nth(diagnostic.indices[0]);
+  }
+
   // ==================================================
   // HELPER: CHECK FINAL SUBMIT
   // ==================================================
 
   async function finalSubmitVisible() {
-
-    const submitButtons = page.getByRole(
-      "button",
-      { name: /Submit application/i }
-    );
-
-    for (let i = 0; i < await submitButtons.count(); i++) {
-
-      if (
-        await submitButtons
-          .nth(i)
-          .isVisible()
-          .catch(() => false)
-      ) {
-        return true;
-      }
-    }
-
-    return false;
+    return !!(await applicationButton("Submit application",{allowDisabled:true}));
   }
 
   // ==================================================
@@ -359,7 +484,8 @@ async function uploadTailoredResume(page) {
 
           if (
             await field.count() === 1 &&
-            await field.isVisible()
+            await field.isVisible() &&
+            await isApplicationControl(field)
           ) {
 
             const type =
@@ -417,7 +543,8 @@ async function uploadTailoredResume(page) {
 
       try {
 
-        if (!(await field.isVisible())) {
+        if (!(await field.isVisible()) ||
+            !(await isApplicationControl(field))) {
           continue;
         }
 
@@ -658,13 +785,24 @@ async function uploadTailoredResume(page) {
 
   // Required radio groups are not text fields. Ask rather than guess.
   async function unansweredRequiredChoices() {
-    return page.evaluate(() => {
+    return page.evaluate(company => {
       const visible = e => !!(e.getClientRects().length) &&
         getComputedStyle(e).visibility !== "hidden";
       const result = [];
+      const normalize=t=>String(t||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+      const hs=[...document.querySelectorAll('h1,h2,h3,[role="heading"]')].filter(visible);
+      const app=hs.find(e=>normalize(e.innerText)===normalize('Apply to '+company));
+      const after=(a,b)=>!!a&&!!b&&!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
+      const background=hs.find(e=>app&&after(app,e)&&
+        /^(?:\d+\s+notifications?|people you can reach out to|about the job|set alert for similar jobs)$/i.test((e.innerText||'').trim()));
+      const inApp=e=>{
+        const modal=e.closest('[role="dialog"],[aria-modal="true"],.jobs-easy-apply-modal');
+        if(modal&&normalize(modal.innerText).includes(normalize('Apply to '+company)))return true;
+        return !!(app&&background&&after(app,e)&&after(e,background));
+      };
       const groups = [...document.querySelectorAll('fieldset, [role="radiogroup"]')];
       for (const group of groups) {
-        if (!visible(group)) continue;
+        if (!visible(group)||!inApp(group)) continue;
         const radios = [...group.querySelectorAll('input[type="radio"], [role="radio"]')];
         if (!radios.length) continue;
         const heading = group.querySelector('legend, [id*="label"], [class*="label"]');
@@ -676,7 +814,7 @@ async function uploadTailoredResume(page) {
         if (required && !answered) result.push(question || "Unanswered required choice");
       }
       // LinkedIn often uses radios grouped by name without fieldsets.
-      const radios = [...document.querySelectorAll('input[type="radio"]')].filter(visible);
+      const radios = [...document.querySelectorAll('input[type="radio"]')].filter(r=>visible(r)&&inApp(r));
       const names = [...new Set(radios.map(r => r.name).filter(Boolean))];
       for (const name of names) {
         const set = radios.filter(r => r.name === name);
@@ -690,7 +828,7 @@ async function uploadTailoredResume(page) {
         }
       }
       return result;
-    });
+    },job.company);
   }
 
   async function applicationProgress() {
@@ -707,48 +845,7 @@ async function uploadTailoredResume(page) {
   // ==================================================
 
   async function findSafeNext() {
-
-    const buttons = page.locator("button");
-
-    for (let i = 0; i < await buttons.count(); i++) {
-
-      const button = buttons.nth(i);
-
-      try {
-
-        if (!(await button.isVisible())) {
-          continue;
-        }
-
-        const text =
-          (await button.innerText()).trim();
-
-        if (text !== "Next") {
-          continue;
-        }
-
-        const testId =
-          await button.getAttribute(
-            "data-testid"
-          );
-
-        if (
-          testId ===
-          "pagination-controls-next-button-visible"
-        ) {
-          continue;
-        }
-
-        if (await button.isDisabled()) {
-          continue;
-        }
-
-        return button;
-
-      } catch {}
-    }
-
-    return null;
+    return applicationButton("Next");
   }
 
   // ==================================================
@@ -756,65 +853,35 @@ async function uploadTailoredResume(page) {
   // ==================================================
 
   async function findReview() {
-
-    const reviewButtons =
-      page.getByRole(
-        "button",
-        {
-          name: "Review",
-          exact: true
-        }
-      );
-
-    for (
-      let i = 0;
-      i < await reviewButtons.count();
-      i++
-    ) {
-
-      const button = reviewButtons.nth(i);
-
-      if (
-        await button.isVisible()
-          .catch(() => false)
-      ) {
-
-        if (
-          !(await button.isDisabled()
-            .catch(() => true))
-        ) {
-          return button;
-        }
-      }
-    }
-
-    return null;
+    return applicationButton("Review");
   }
 
   // ==================================================
   // MAIN MULTI-STAGE LOOP
   // ==================================================
 
-  for (
-    let stage = 1;
-    stage <= MAX_STAGES;
-    stage++
-  ) {
-
-    console.log(
-      "\n================================"
-    );
-
-    console.log(
-      "APPLICATION STAGE:",
-      stage
-    );
-
-    console.log(
-      "================================"
-    );
-
+  for (let pass = 1; pass <= MAX_STAGES; pass++) {
     await page.waitForTimeout(1000);
+    const formState = await verifiedApplicationState();
+    if (!formState.ready) {
+      console.log("STOP: Easy Apply surface is no longer verifiable:",JSON.stringify(formState));
+      console.log("Saved checkpoint is unchanged. No fields touched and no submission.");
+      process.exit(0);
+    }
+    const live=progressFromVerifiedState(formState);
+    if(pass===1&&priorState.checkpoint) {
+      const saved=priorState.checkpoint;
+      console.log("RESUME CHECK:",saved.step+"/"+saved.total,"saved vs",
+        live.step+"/"+live.total,"currently visible");
+      if(saved.step!==live.step||saved.total!==live.total)
+        console.log("LIVE LINKEDIN STEP TAKES PRECEDENCE; previous checkpoint is advisory only.");
+    }
+    console.log("\n================================");
+    console.log("LIVE APPLICATION STEP:",live.step+"/"+live.total,"| pass",pass);
+    console.log("================================");
+    console.log("VERIFIED APPLICATION:",formState.heading||job.company,
+      "|",formState.progress,"|",formState.section);
+    recordProgress(live,'IN_PROGRESS','Observed and verified current live Easy Apply stage');
 
     // ----------------------------------------------
     // CAPTCHA / OTP SAFETY
@@ -837,7 +904,7 @@ async function uploadTailoredResume(page) {
       console.log(
         "\nSTOPPED FOR HUMAN CONTROL"
       );
-
+      recordProgress(live,'NEEDS_HUMAN_REVIEW','Complete CAPTCHA/OTP manually');
       process.exit(0);
     }
 
@@ -852,7 +919,7 @@ async function uploadTailoredResume(page) {
     // ----------------------------------------------
 
     if (!tailoredResumeVerified) {
-      const resumeResult = await uploadTailoredResume(page);
+      const resumeResult = await uploadTailoredResume(page,isApplicationControl);
 
       if (resumeResult.resumePage && resumeResult.uploaded) {
         tailoredResumeVerified = true;
@@ -866,6 +933,7 @@ async function uploadTailoredResume(page) {
         console.log("STOPPED FOR MANUAL INSPECTION");
         console.log("\n=== SAFETY ===");
         console.log("SUBMIT APPLICATION WAS NOT CLICKED");
+        recordProgress(live,'NEEDS_RESUME_VERIFICATION','Resume upload could not be verified');
         process.exit(0);
       }
     }
@@ -928,7 +996,7 @@ const unknownQuestions =
       console.log(
         "SUBMIT APPLICATION WAS NOT CLICKED"
       );
-
+      recordProgress(live,'NEEDS_HUMAN_REVIEW','Required question or choice needs review');
       process.exit(0);
     }
 
@@ -946,6 +1014,9 @@ const unknownQuestions =
         console.log("REVIEW DETAILS AND SUBMIT MANUALLY IF APPROVED");
       }
       console.log("SUBMIT APPLICATION WAS NOT CLICKED");
+      recordProgress(live,tailoredResumeVerified?'AT_REVIEW_NOT_SUBMITTED':'NEEDS_RESUME_VERIFICATION',
+        tailoredResumeVerified?'Awaiting user review and manual submission':
+          'Verify selected resume manually; earlier upload proof is not persisted');
       process.exit(0);
     }
 
@@ -974,14 +1045,22 @@ const unknownQuestions =
       console.log("CLICKING NEXT...");
 
       const before = await applicationProgress();
+      if(before.step!==live.step||before.total!==live.total)
+        throw new Error("Live step changed before Next click. No navigation attempted.");
       await nextButton.click();
       await page.waitForTimeout(1500);
       const after = await applicationProgress();
-      if (before.step === null || after.step === null || after.step <= before.step) {
-        console.log("STOP: Next did not confirm progression. Check required fields.");
+      const nextState=await verifiedApplicationState();
+      if(!nextState.ready || before.step===null || after.step===null ||
+         after.step!==before.step+1 || after.total!==before.total ||
+         String(nextState.progress).replace(/\s+/g,'')!==
+         (after.step+'/'+after.total+'pages')) {
+        console.log("STOP: Next did not confirm a valid next application stage.");
+        recordProgress(live,'NAVIGATION_UNVERIFIED','Next click did not yield a verified next page');
         console.log("SUBMIT APPLICATION WAS NOT CLICKED");
         process.exit(0);
       }
+      recordProgress({step:after.step,total:after.total},'IN_PROGRESS','Next stage verified after navigation');
       console.log("NEXT ADVANCED:", before.step, "=>", after.step);
       continue;
     }
@@ -1008,14 +1087,22 @@ const unknownQuestions =
       );
 
       const before = await applicationProgress();
+      if(before.step!==live.step||before.total!==live.total)
+        throw new Error("Live step changed before Review click. No navigation attempted.");
       await reviewButton.click();
       await page.waitForTimeout(1500);
       const after = await applicationProgress();
-      if (before.step === null || after.step === null || after.step <= before.step) {
-        console.log("STOP: Review did not confirm progression. Check required fields.");
+      const reviewState=await verifiedApplicationState();
+      if(!reviewState.ready||before.step===null||after.step===null||
+         after.step!==before.step+1||after.total!==before.total||
+         String(reviewState.progress).replace(/\s+/g,'')!==
+         (after.step+'/'+after.total+'pages')){
+        console.log("STOP: Review did not confirm a valid next application stage.");
+        recordProgress(live,'NAVIGATION_UNVERIFIED','Review click did not yield a verified next page');
         console.log("SUBMIT APPLICATION WAS NOT CLICKED");
         process.exit(0);
       }
+      recordProgress({step:after.step,total:after.total},'IN_PROGRESS','Review stage verified after navigation');
       console.log("REVIEW ADVANCED:", before.step, "=>", after.step);
       continue;
     }
@@ -1041,7 +1128,7 @@ const unknownQuestions =
     console.log(
       "SUBMIT APPLICATION WAS NOT CLICKED"
     );
-
+    recordProgress(live,'NEEDS_HUMAN_REVIEW','No safe next/review control found');
     process.exit(0);
   }
 
@@ -1056,7 +1143,7 @@ const unknownQuestions =
   console.log(
     "Agent stopped after",
     MAX_STAGES,
-    "stages."
+    "processing passes. Resume uses LinkedIn's live step."
   );
 
   console.log(
