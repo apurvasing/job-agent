@@ -6,6 +6,8 @@ Product Management · AI Automation · Browser Workflows
 
 **Discover better-fit roles. Match your experience to job requirements. Tailor your CV. Prepare applications at scale—with the candidate in control.**
 
+⭐ **If you find NOVA useful, please give the repository a star on GitHub!** It helps the project gain visibility and motivates further development.
+
 NOVA is a personal job-search automation platform built with Node.js, Playwright and OpenAI. It brings job discovery, profile-based matching, job saving, ATS-oriented CV tailoring and multi-job LinkedIn Easy Apply preparation into one workflow.
 
 > **Project status: active personal project / experimental.** NOVA includes working automation modules and automated V2 tests. Live website behavior can change and must be validated in a dedicated browser session. It is not a production recruiting platform or an unattended application-submission bot.
