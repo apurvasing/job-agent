@@ -1,10 +1,10 @@
-# Job Agent — Easy Apply Manager V2
+# NOVA — AI Job Search & Application Assistant
 
-A Node.js and Playwright project for organizing and preparing LinkedIn Easy Apply applications with job-specific identity checks, isolated CV preparation, and a human-controlled final submission step.
+NOVA is a Node.js and Playwright project for organizing and preparing LinkedIn Easy Apply applications with job-specific identity checks, isolated CV preparation, and a human-controlled final submission step.
 
-> **Status: active personal project / experimental.** Automated tests cover the V2 workflow, but live behavior still depends on LinkedIn's changing UI and must be validated in a dedicated browser session. This is not a production recruiting platform or an unattended application bot.
+> **Status: active personal project / experimental.** Automated tests cover the V2 workflow, but live behavior still depends on LinkedIn's changing UI and must be validated in a dedicated browser session. NOVA is not a production recruiting platform or an unattended application bot.
 
-## What it does
+## What NOVA does
 
 - Reads the user's LinkedIn Saved Jobs view and maintains a local V2 queue keyed by numeric LinkedIn job ID.
 - Checks job ID, title, employer, Easy Apply eligibility, and captured job-description evidence before preparation.
@@ -22,7 +22,7 @@ A Node.js and Playwright project for organizing and preparing LinkedIn Easy Appl
 - V2 state and generated artifacts are isolated under `application_sessions/easy_apply_v2/`; V1 session data is kept separate.
 - Personal CV/profile files, API credentials, generated PDFs, and application-session data are local-only and must not be committed.
 
-Use this project only with an account and browser session you are authorized to operate, and follow the applicable website terms and policies.
+Use NOVA only with an account and browser session you are authorized to operate, and follow the applicable website terms and policies.
 
 ## Architecture
 
@@ -57,8 +57,8 @@ Do not put personal source files or API keys in this repository.
 1. Clone the repository and check out the V2 branch:
 
    ```bash
-   git clone https://github.com/apurvasing/job-agent.git
-   cd job-agent
+   git clone https://github.com/apurvasing/nova-ai-job-assistant.git
+   cd nova-ai-job-assistant
    git checkout feature/easy-apply-manager-v2
    npm ci
    npx playwright install chromium
@@ -123,4 +123,4 @@ The latest locally reported test run passed **102 tests**. Automated tests do no
 
 ## License
 
-See [LICENSE](LICENSE) if present. Until a license is explicitly added, do not assume this project grants permission to reuse or redistribute the code.
+See `LICENSE` if present. Until a license is explicitly added, do not assume this project grants permission to reuse or redistribute the code.
