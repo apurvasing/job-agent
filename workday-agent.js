@@ -43,11 +43,42 @@ function run(name){
     stop(name+' failed; Workday application not continued.');
 }
 async function connect(fn,requiresJob){
-  const browser=await chromium.connectOverCDP(CDP);
+  // Avoid Browser.setDownloadBehavior on Chrome builds that reject context management.
+  const browser=await chromium.connectOverCDP(CDP,{noDefaults:true});
   try{
     const ctx=browser.contexts()[0];
     if(!ctx)stop('No automation Chrome context on port 9222.');
     const page=ctx.pages().filter(p=>!p.isClosed()&&validUrl(p.url(),requiresJob)).at(-1);
+    if(!page && ['--apply','--easy-apply'].includes(process.argv[2])){
+      // Report ALL browser tabs before making assumptions about the ATS.
+      // Strip queries/fragments to avoid logging session tokens.
+      const tabs=ctx.pages().filter(p=>!p.isClosed()).map((p,index)=>{
+        try{const u=new URL(p.url());return {index,host:u.hostname,
+          path:u.pathname.slice(0,240),title:'',url:p.url()};}
+        catch{return {index,host:'unrecognized',path:'',title:'',url:''};}
+      });
+      const candidates=tabs.filter(t=>t.host && (
+        /myworkdayjobs\\.com$/.test(t.host) ||
+        /workday|greenhouse|lever|smartrecruiters|icims|ashbyhq|successfactors|oraclecloud|taleo/i.test(t.host)));
+      console.log('APPLICATION BROWSER DIAGNOSTIC:',JSON.stringify({
+        accessibleTabs:tabs.map(({index,host,path})=>({index,host,path})),
+        candidateIndices:candidates.map(t=>t.index)
+      },null,2));
+      if(candidates.length===1){
+        const candidate=ctx.pages().filter(p=>!p.isClosed())[candidates[0].index];
+        const snapshot=await inspect(candidate);
+        console.log('NEW APPLICATION DISCOVERED:',JSON.stringify({
+          host:candidates[0].host,path:candidates[0].path,
+          headings:snapshot.headings,stage:snapshot.view||'unrecognized',
+          requiredPending:snapshot.requiredPending,configured:false,
+          submitted:false
+        },null,2));
+        stop('New application detected; generic job identity and CV mapping are not implemented. No form changes.');
+      }
+      stop(candidates.length===0 ?
+        'No supported ATS tab is visible in Chrome on port 9222. Check APPLICATION BROWSER DIAGNOSTIC and open the application in that Chrome window.' :
+        'Multiple ATS tabs are visible; close unrelated application tabs and rerun. No form changes.');
+    }
     if(!page)stop('Open the Google Operations Center JR4941 Workday URL in automation Chrome first.');
     return await fn(page,ctx);
   }finally{await browser.close().catch(()=>{});}
@@ -497,10 +528,62 @@ async function fill(page){
   console.log('Resume, education, experience, unknown choices and final submission remain for review.');
   console.log('No Next, Review or Submit button was clicked.');
 }
-if(require.main===module) (async()=>{
+// One resumable entry point. Stage detection always uses the live page,
+// never a local progress counter. Navigation and submission remain manual.
+async function applyFromCurrentStage(page,ctx){
+  let state=await inspect(page);
+  if(state.closed||state.password||state.security)
+    stop('Workday closed or login/verification required; manual action needed.');
+  let cv;
+  try{cv=prepared();}catch(e){
+    console.log('APPLY: Audited CV unavailable; attempting identity-verified preparation.');
+    await prepare(page,ctx);
+    cv=prepared();
+    state=await inspect(page);
+  }
+  if(!validUrl(page.url(),true)||!state.activeRole||
+     norm(state.activeRole)!==norm(cv.roleTitle))
+    stop('APPLY: Active Workday job differs from prepared audited CV.');
+  const stages=[
+    {name:'My Information',re:/^(my information|personal information)$/i},
+    {name:'My Experience',re:/^my experience$/i},
+    {name:'Application Questions',re:/^(application questions|questions)$/i},
+    {name:'Voluntary Disclosures',re:/^(voluntary disclosures|voluntary disclosure|self identification)$/i},
+    {name:'Review',re:/^(review|review and submit)$/i}
+  ];
+  const headings=state.headings.map(x=>x.trim());
+  const matches=stages.filter(x=>headings.some(h=>x.re.test(h)));
+  if(matches.length!==1)
+    stop('APPLY: Cannot uniquely determine current stage: '+JSON.stringify(headings));
+  const stage=matches[0].name;
+  console.log('APPLY RESUME STAGE:',stage,'| job:',CONFIG.req);
+  if(stage==='My Information'){
+    await fill(page);
+    console.log('APPLY NEXT ACTION: Review My Information and advance manually once complete.');
+  }else if(stage==='My Experience'){
+    await experience(page,{inspect,prepared,validUrl,config:CONFIG},['--setup']);
+    console.log('APPLY NEXT ACTION: Review remaining My Experience issues and advance manually once complete.');
+  }else{
+    const unanswered=(state.radioGroups||[]).filter(x=>!x.answered).map(x=>x.question);
+    console.log('APPLY CURRENT-STAGE REVIEW:',JSON.stringify({
+      stage,requiredPending:state.requiredPending,
+      unansweredQuestions:unanswered,buttons:state.buttons,
+      navigationAllowed:false,submitted:false
+    }));
+    console.log('APPLY NEXT ACTION: Review and complete this stage manually; no automated answers or submission.');
+  }
+  console.log('APPLY PAUSED AT CURRENT STAGE. NO NEXT OR FINAL SUBMISSION.');
+}
+// Generic applications use the standalone adapter; legacy JR4941 modes remain unchanged.
+if(require.main===module && ['--apply','--easy-apply'].includes(process.argv[2])){
+  require('./application-agent').run().catch(e=>{
+    console.error('\nSTOPPED:',e.message);process.exitCode=1;
+  });
+}
+if(require.main===module && !['--apply','--easy-apply'].includes(process.argv[2])) (async()=>{
   const mode=process.argv[2]||'--inspect';
-  if(!['--inspect','--verify-job','--prepare','--repair-cv','--fill','--continue','--experience'].includes(mode))
-    stop('Usage: node workday-agent.js --inspect | --verify-job | --prepare | --repair-cv | --fill | --continue | --experience [--fill-work | --add-next-work | --add-all-work | --upload-cv | --open-work]');
+  if(!['--inspect','--verify-job','--prepare','--repair-cv','--fill','--continue','--experience','--apply','--easy-apply'].includes(mode))
+    stop('Usage: node workday-agent.js --apply | --easy-apply | --inspect | --verify-job | --prepare | --repair-cv | --fill | --continue | --experience [--fill-work | --add-next-work | --add-all-work | --upload-cv | --open-work]');
   await connect(async(page,ctx)=>{
     console.log('\n=== WORKDAY '+CONFIG.req+': '+mode+' ===');
     console.log('PAGE:',new URL(page.url()).origin+new URL(page.url()).pathname);
@@ -521,7 +604,8 @@ if(require.main===module) (async()=>{
       console.log('READ-ONLY WORKDAY FIELD DIAGNOSTIC (no values):');
       console.log(JSON.stringify(state,null,2));
       console.log('NO AI CALLS, FORM CHANGES OR SUBMISSION.');
-    }else if(mode==='--verify-job')await verifyWorkdayRole(page,ctx);
+    }else if(mode==='--apply'||mode==='--easy-apply')await applyFromCurrentStage(page,ctx);
+    else if(mode==='--verify-job')await verifyWorkdayRole(page,ctx);
     else if(mode==='--prepare')await prepare(page,ctx);
     else if(mode==='--repair-cv')await repairFailedAudit(page,ctx);
     else if(mode==='--continue')await advanceMyInformation(page,

@@ -169,7 +169,7 @@ async function fillOpenWork(page,deps,argv=[]){
     const old=await title.inputValue();
     const accepted=['Software Engineer','Jr. Developer Software Engineer',
       'Jr. Developer Software Engineer - (Start-UP) | SaaS'];
-    if(!accepted.some(x=>normalize(x)===normalize(old)))
+    if(normalize(old) && !accepted.some(x=>normalize(x)===normalize(old)))
       fail('Unexpected Pandora title; refusing to overwrite: '+old);
     if(normalize(old)!==normalize(desiredTitle)){
       await title.fill(desiredTitle,{timeout:5500});

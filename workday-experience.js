@@ -142,9 +142,33 @@ async function openEducation(page){
   const candidates=before.adds.filter(a=>a.section==='education');
   if(candidates.length!==1)
     stop('Education Add is not uniquely identified: '+JSON.stringify({headings:before.sectionHeadings,adds:before.adds}));
-  const trigger=page.locator('[data-jobagent-experience-add="'+candidates[0].index+'"]');
-  if(await trigger.count()!==1||!await trigger.isVisible()||!await trigger.isEnabled())
-    stop('Education Add is not uniquely available.');
+  // Workday can replace an Add control between inspection and click.
+  // Locate the unique Education Add directly, using its bounded section
+  // heading; never use the numeric index of an Add in another section.
+  const probe=await page.evaluate(()=>{
+    const visible=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+    const tidy=e=>String(e?.innerText||e?.getAttribute?.('aria-label')||'').replace(/\\s+/g,' ').trim();
+    const buttons=[...document.querySelectorAll('button,[role="button"]')]
+      .filter(e=>/^add$/i.test(tidy(e)));
+    const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,legend,[role="heading"],span,strong')]
+      .filter(visible).filter(e=>/^(Education|Certifications|Websites|Skills|Work Experience)$/i.test(tidy(e)));
+    const matches=buttons.filter(button=>{
+      const previous=headings.filter(h=>!!(h.compareDocumentPosition(button)&Node.DOCUMENT_POSITION_FOLLOWING));
+      return /^Education$/i.test(tidy(previous.at(-1)));
+    });
+    document.querySelectorAll('[data-jobagent-education-add-target]')
+      .forEach(e=>e.removeAttribute('data-jobagent-education-add-target'));
+    if(matches.length===1)matches[0].setAttribute('data-jobagent-education-add-target','1');
+    return {matches:matches.length,visible:matches.map(visible),
+      disabled:matches.map(e=>!!e.disabled),tag:matches.map(e=>e.tagName)};
+  });
+  if(probe.matches!==1)stop('Education Add not uniquely identified in DOM: '+JSON.stringify(probe));
+  const trigger=page.locator('[data-jobagent-education-add-target="1"]');
+  if(await trigger.count()!==1)stop('Education Add DOM locator changed; no click.');
+  // Hidden-but-attached buttons can be an animation artifact; avoid force.
+  await trigger.waitFor({state:'visible',timeout:4000}).catch(()=>{});
+  if(!await trigger.isVisible()||!await trigger.isEnabled())
+    stop('Education Add is hidden or disabled: '+JSON.stringify(probe));
   await trigger.click({timeout:7000});
   await page.waitForTimeout(350);
   const after=await mapExperience(page);
@@ -268,6 +292,53 @@ async function experience(page,deps,argv=[]){
     }catch(e){
       unresolved.push({section:'Education',reason:'Education fill unavailable: '+String(e.message||e)});
     }
+    // Education can display only the first editor until Add Another is clicked.
+    // Unlike page navigation, this adds a second unsaved Education card.
+    // Never add if two school editors already exist or identity is ambiguous.
+    try{
+      const educationCards=await page.evaluate(()=>{
+        const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+        const field=e=>[...(e.labels||[])].some(l=>/^School or University\s*\*?$/i.test(l.innerText.trim()));
+        return [...document.querySelectorAll('input')].filter(e=>vis(e)&&field(e)).length;
+      });
+      console.log('EDUCATION SECOND-CARD CHECK:',JSON.stringify({visibleSchoolEditors:educationCards}));
+      if(educationCards===1){
+        const add=await page.evaluate(()=>{
+          const vis=e=>!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+          const t=e=>String(e.innerText||e.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim();
+          const buttons=[...document.querySelectorAll('button,[role="button"]')].filter(vis)
+            .filter(e=>/^Add Another$/i.test(t(e)));
+          const sections=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"],legend,span,strong')]
+            .filter(vis).filter(e=>/^(Education|Work Experience|Certifications|Websites|Skills)$/i.test(t(e)));
+          const matching=buttons.filter(b=>{
+            const before=sections.filter(h=>!!(h.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING));
+            return /^Education$/i.test(t(before.at(-1)));
+          });
+          document.querySelectorAll('[data-jobagent-education-add-another]').forEach(e=>
+            e.removeAttribute('data-jobagent-education-add-another'));
+          if(matching.length===1)matching[0].setAttribute('data-jobagent-education-add-another','1');
+          return {buttons:buttons.length,educationButtons:matching.length};
+        });
+        if(add.educationButtons===1){
+          const button=page.locator('[data-jobagent-education-add-another="1"]');
+          if(await button.count()===1 && await button.isVisible() && await button.isEnabled()){
+            await button.click({timeout:6000});
+            await page.waitForTimeout(350);
+            const count=await page.evaluate(()=>[...document.querySelectorAll('input')]
+              .filter(e=>!!e.getClientRects().length && [...(e.labels||[])]
+                .some(l=>/^School or University\s*\*?$/i.test(l.innerText.trim()))).length);
+            if(count===2){
+              console.log('EDUCATION 2 OPENED: unique Education Add Another; no page navigation.');
+              const second=await require('./workday-education-fill').fillEducation(page);
+              educationDiscovery=second.discovery||educationDiscovery;
+              if(second.unresolved.length)unresolved.push({section:'Education',reason:'Second education review',details:second.unresolved});
+            }else unresolved.push({section:'Education',reason:'Education Add Another clicked but two editors not verified',count});
+          }else unresolved.push({section:'Education',reason:'Education Add Another is hidden or disabled',add});
+        }else unresolved.push({section:'Education',reason:'Education Add Another not uniquely identified',add});
+      }else if(educationCards!==2){
+        unresolved.push({section:'Education',reason:'Unable to determine opened Education cards',visibleSchoolEditors:educationCards});
+      }
+    }catch(e){unresolved.push({section:'Education',reason:'Second education card could not be safely opened: '+String(e.message||e)});}
     const skills=await inspectSkills(page);
     try{
       const suggested=await require('./workday-ai-skills').suggest();

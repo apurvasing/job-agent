@@ -89,11 +89,11 @@ async function fillEducation(page){
    const degrees=[...document.querySelectorAll('button')].filter(visible)
      .filter(e=>[...(e.labels||[])].some(l=>/^Degree\s*\*?$/i.test(tidy(l.innerText))) ||
        /^(Masters-Science|Select One)$/i.test(tidy(e.innerText)));
-   if(schools.length!==2||studies.length!==2||degrees.length!==2)
-     return {cards:[],reason:'Expected exactly two School, Field of Study and Degree controls',
+   if(schools.length<1||schools.length>2||studies.length!==schools.length||degrees.length!==schools.length)
+     return {cards:[],reason:'Education controls must be 1 or 2 complete field groups',
        counts:{schools:schools.length,studies:studies.length,degrees:degrees.length}};
    const cards=[];
-   for(let i=0;i<2;i++){
+   for(let i=0;i<schools.length;i++){
      const school=schools[i],study=studies[i],degree=degrees[i];
      let root=null;
      for(let p=school.parentElement,depth=0;p&&depth<15;p=p.parentElement,depth++){
@@ -109,15 +109,19 @@ async function fillEducation(page){
        labels:[{label:label(school),filled:!!tidy(school.value)},{label:label(study),filled:!!tidy(study.value)}],
        degreeText:[tidy(degree.innerText)]});
    }
-   if(cards[0].key===cards[1].key)return {cards:[],reason:'Duplicate card identity'};
+   if(cards.length===2&&cards[0].key===cards[1].key)return {cards:[],reason:'Duplicate card identity'};
    return {cards,reason:null};
  });
  results.cards=cards.cards;
  if(cards.reason)results.unresolved.push({reason:cards.reason,detail:cards});
- if(cards.cards.length!==educations.length || new Set(cards.cards.map(c=>c.number)).size!==educations.length){
+ if(cards.cards.length<1 || cards.cards.length>educations.length || new Set(cards.cards.map(c=>c.number)).size!==cards.cards.length){
    results.unresolved.push({reason:'Education 1/2 containers not uniquely detected',cards:cards.cards});
  }else{
    for(const [index,record] of educations.entries()){
+     if(index>=cards.cards.length){
+       results.unresolved.push({education:index+1,reason:'Education card not yet opened; first visible card can be completed independently'});
+       continue;
+     }
      const card=cards.cards.find(c=>c.number===index+1);
      if(!card){results.unresolved.push({education:index+1,reason:'Education card missing'});continue;}
      const root=page.locator('[data-jobagent-education-card="'+card.key+'"]');
@@ -239,7 +243,7 @@ async function fillEducation(page){
        for(let j=0;j<await buttons.count();j++){
          const candidate=buttons.nth(j);
          const ok=await candidate.evaluate(e=>[...(e.labels||[])]
-           .some(l=>/^Degree\\s*\\*?$/i.test(l.innerText.trim())));
+           .some(l=>/^Degree\s*\*?$/i.test(l.innerText.trim())));
          if(ok)matches.push(candidate);
        }
        if(matches.length===1){

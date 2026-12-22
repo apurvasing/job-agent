@@ -90,7 +90,7 @@ function identityMatch(card,record){
  if(norm(card.company)===norm(record.company)&&norm(card.title)===norm(record.title))
    return true;
  const rule=STRICT_TITLES.find(x=>norm(record.company)===x.cvCompany);
- if(rule && rule.workdayCompanies.includes(norm(card.company))){
+ if(rule && (norm(card.company)===norm(record.company) || rule.workdayCompanies.includes(norm(card.company)))){
    const allowed=rule.cvCompany==='junglee games'
     ?['senior product manager gaming ai salesforce and saas','senior product manager']
     :rule.cvCompany==='amadeus'
@@ -119,6 +119,7 @@ async function correctStrictTitles(page,records){
  const state=await inspectWorkCards(page);
  const targets=[];
  for(const card of state.cards){
+   if(!card.company&&!card.title)continue; // Keep one blank Add Another entry for resumption.
    const matches=records.map((r,i)=>({r,i})).filter(x=>identityMatch(card,x.r));
    if(matches.length!==1)
      fail('Cannot safely correct role title; ambiguous company/title identity. '+
