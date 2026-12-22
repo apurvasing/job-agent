@@ -26,7 +26,7 @@ function makeFixture(){
  delete require.cache[modulePath];
  const state=require('../../easy-apply-state');
  const all=[...names,...Array.from({length:7},(_,index)=>({
-   jobId:String([REDACTED_COMPENSATION]000+index),title:`Unprocessed ${index}`,company:`Other ${index}`
+   jobId:String(5500000000+index),title:`Unprocessed ${index}`,company:`Other ${index}`
  }))];
  const jobs=all.map(job=>({jobId:job.jobId,title:job.title,company:job.company,
    url:`https://www.linkedin.com/jobs/view/${job.jobId}/`,easyApply:names.some(item=>item.jobId===job.jobId),
