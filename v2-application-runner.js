@@ -5,6 +5,8 @@ const crypto=require('node:crypto');
 const {chromium}=require('playwright');
 const state=require('./easy-apply-state');
 const {prepareIsolatedCV}=require('./v2-cv-preparer');
+const {resolveVerifiedJobDescription}=require('./v2-job-description');
+const linkedinUI=require('./linkedin-easy-apply-shared');
 const {run}=require('./v2-easy-apply-worker');
 const CDP=process.env.JOB_AGENT_CDP||'http://127.0.0.1:9222';
 const hash=s=>crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -16,6 +18,9 @@ function linkedInJobId(rawUrl){
  }catch{return null;}
 }
 const normalizeIdentityText=value=>String(value||'').replace(/\s+/g,' ').trim().toLowerCase();
+const normalizeEmployerIdentity=value=>normalizeIdentityText(value).replace(/[.,]/g,' ')
+ .replace(/\b(incorporated|inc|llc|ltd|limited|corp|corporation|company|co)\b/g,' ')
+ .replace(/\s+/g,' ').trim();
 function trailingDocumentTitleEmployer(rawTitle){
  const title=String(rawTitle||'').replace(/\s+/g,' ').trim()
   .replace(/\s*[|–—-]\s*LinkedIn\s*$/i,'').trim();
@@ -29,16 +34,16 @@ function compareJobIdentity(saved,live){
  const savedTitle=String(saved.title||''),rawLiveTitle=String(live.title||live.documentTitle||'');
  const savedCompany=String(saved.company||''),liveCompany=String(live.company||'');
  const titleSuffix=trailingDocumentTitleEmployer(live.documentTitle||rawLiveTitle);
- const normalizedSavedCompany=normalizeIdentityText(savedCompany);
+ const normalizedSavedCompany=normalizeEmployerIdentity(savedCompany);
  const suffixMatchesSaved=!!(titleSuffix&&normalizedSavedCompany&&
-  normalizeIdentityText(titleSuffix.company)===normalizedSavedCompany);
+  normalizeEmployerIdentity(titleSuffix.company)===normalizedSavedCompany);
  let comparedTitle=rawLiveTitle;
  if(suffixMatchesSaved){
   const candidateSuffix=trailingDocumentTitleEmployer(rawLiveTitle);
-  if(candidateSuffix&&normalizeIdentityText(candidateSuffix.company)===normalizeIdentityText(savedCompany))comparedTitle=candidateSuffix.jobTitle;
+  if(candidateSuffix&&normalizeEmployerIdentity(candidateSuffix.company)===normalizedSavedCompany)comparedTitle=candidateSuffix.jobTitle;
  }
  const titlePass=normalizeIdentityText(comparedTitle)===normalizeIdentityText(savedTitle);
- const normalizedLiveCompany=normalizeIdentityText(liveCompany);
+ const normalizedLiveCompany=normalizeEmployerIdentity(liveCompany);
  const candidateMatchesSaved=!!(normalizedLiveCompany&&normalizedSavedCompany&&
   (normalizedLiveCompany.includes(normalizedSavedCompany)||normalizedSavedCompany.includes(normalizedLiveCompany)));
  // A visible/structured company candidate is authoritative when present. Only
@@ -171,6 +176,17 @@ async function diagnoseJobIdentity(jobId){
   }finally{if(!page.isClosed())await page.close().catch(()=>{});}
  }finally{await browser.close().catch(()=>{});}
 }
+async function selectMatchingJobPage(context,jobId,{scanModalFn=linkedinUI.scanModal}={}){
+ const matching=context.pages().filter(page=>!page.isClosed()&&linkedInJobId(page.url())===String(jobId));
+ if(matching.length===0)return {page:null,reused:false,reason:null};
+ if(matching.length===1)return {page:matching[0],reused:true,reason:null};
+ const modalPages=[];
+ for(const page of matching){
+  try{if((await scanModalFn(page,{verification:'worker'})).root)modalPages.push(page);}catch{}
+ }
+ if(modalPages.length===1)return {page:modalPages[0],reused:true,reason:null};
+ return {page:null,reused:false,reason:'Multiple open tabs match this LinkedIn job; no unique active application tab could be verified.'};
+}
 async function runReadyApplications(options={}){
  const limit=Math.max(1,Math.min(1000,Number(options.limit)||1000));
  const ready=state.summary().jobs.filter(j=>{
@@ -189,16 +205,27 @@ async function runReadyApplications(options={}){
    const dir=path.join(state.ROOT,'jobs',job.jobId);
    const workerFile=path.join(dir,'worker-state.json');
    const workerState=fs.existsSync(workerFile)?JSON.parse(fs.readFileSync(workerFile,'utf8')):{};
-   const description=job.jobDescription;
-   if(!description||description.length<250){state.updateStatus(job.jobId,'NEEDS_INPUT',{note:'Full verified job description is missing.'});continue;}
+   let description;
+   try{description=resolveVerifiedJobDescription(job,__dirname).jobDescription;}
+   catch(error){state.updateStatus(job.jobId,'NEEDS_INPUT',{note:String(error.message||error).slice(0,240)});continue;}
    const identity={marker:job.jobId,key:job.jobId};
    const liveState={...workerState,jobDescription:description,descriptionHash:hash(description),
     detectedTitle:job.title+' | '+job.company,employer:job.company};
    const save=()=>atomic(workerFile,liveState);
-   const page=await context.newPage();
+   const selected=await selectMatchingJobPage(context,job.jobId);
+   if(selected.reason){
+    const hasCheckpoint=workerState.applicationCheckpoint?.jobId===job.jobId&&workerState.applicationCheckpoint?.submitted!==true;
+    state.updateStatus(job.jobId,hasCheckpoint?'PAUSED':'NEEDS_INPUT',{note:selected.reason});
+    results.push({jobId:job.jobId,status:hasCheckpoint?'PAUSED':'NEEDS_INPUT',reason:selected.reason,submitted:false});
+    continue;
+   }
+   const reusedPage=selected.reused;
+   const page=selected.page||await context.newPage();
    try{
-    await page.goto('https://www.linkedin.com/jobs/view/'+job.jobId+'/',{waitUntil:'domcontentloaded',timeout:45000});
-    await page.waitForTimeout(1200);
+    if(!reusedPage){
+     await page.goto('https://www.linkedin.com/jobs/view/'+job.jobId+'/',{waitUntil:'domcontentloaded',timeout:45000});
+     await page.waitForTimeout(1200);
+    }
     const live=await readLiveJobIdentity(page);
     const identityChecks=compareJobIdentity(job,live);
     if(!identityChecks.jobId.pass)
@@ -229,10 +256,10 @@ async function runReadyApplications(options={}){
    }catch(error){
     state.updateStatus(job.jobId,'NEEDS_INPUT',{note:String(error.message||error).slice(0,260)});
     results.push({jobId:job.jobId,status:'NEEDS_INPUT',reason:String(error.message||error),submitted:false});
-   }finally{if(!page.isClosed())await page.close().catch(()=>{});}
+   }finally{if(!reusedPage&&!page.isClosed())await page.close().catch(()=>{});}
   }
   console.log('V2 APPLICATION RUN RESULTS\\n'+JSON.stringify(results,null,2));
   console.log('Safety boundary: no final Submit/Send/confirmation control was clicked.');
  }finally{await browser.close().catch(()=>{});}
 }
-module.exports={runReadyApplications,diagnoseJobIdentity,compareJobIdentity,compareDiagnosticIdentity,linkedInJobId,readLiveJobIdentity,extractLiveJobIdentity,selectIdentityCandidate};
+module.exports={runReadyApplications,diagnoseJobIdentity,compareJobIdentity,compareDiagnosticIdentity,linkedInJobId,readLiveJobIdentity,extractLiveJobIdentity,selectIdentityCandidate,selectMatchingJobPage};

@@ -27,3 +27,9 @@ profile.json
 
 # V2 generated session data and tailored CVs
 application_sessions/easy_apply_v2/
+
+# Local audit and recovery artifacts
+kula-*.json
+master_cv_before_restore.txt
+profile.json.backup
+*.backup

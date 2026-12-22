@@ -28,3 +28,27 @@ test('resume requires a matching checkpoint and never resumes final review or su
   fs.rmSync(root,{recursive:true,force:true});delete require.cache[statePath];
  }
 });
+
+test('resume validates any saved job-bound upload proof against the checkpoint PDF and file',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nova-resume-upload-proof-'));
+ const previous=process.env.JOB_AGENT_V2_ROOT;
+ process.env.JOB_AGENT_V2_ROOT=root;
+ const statePath=require.resolve('../../easy-apply-state');delete require.cache[statePath];
+ try{
+  const state=require('../../easy-apply-state');
+  const job={jobId:'1234567892',title:'Product Lead',company:'Example',easyApply:true,url:'https://linkedin.com/jobs/view/1234567892/'};
+  state.upsertSavedJobs([job]);state.updateStatus(job.jobId,'PAUSED',{note:'Modal closed unexpectedly'});
+  const dir=path.join(root,'jobs',job.jobId),pdf=path.join(dir,'tailored.pdf');fs.mkdirSync(dir,{recursive:true});
+  fs.writeFileSync(pdf,'%PDF fixture');const size=fs.statSync(pdf).size;
+  const worker={resumePath:pdf,linkedinResumeUpload:{jobId:job.jobId,pdf,size,verified:true},
+   applicationCheckpoint:{jobId:job.jobId,step:3,resumePdf:pdf,resumePdfSize:size,submitted:false}};
+  const workerPath=path.join(dir,'worker-state.json');fs.writeFileSync(workerPath,JSON.stringify(worker));
+  worker.linkedinResumeUpload.size+=1;fs.writeFileSync(workerPath,JSON.stringify(worker));
+  assert.throws(()=>state.resumeJob(job.jobId),/upload proof does not match/);
+  worker.linkedinResumeUpload.size=size;fs.writeFileSync(workerPath,JSON.stringify(worker));
+  assert.equal(state.resumeJob(job.jobId).status,'READY_FOR_REVIEW');
+ }finally{
+  if(previous===undefined)delete process.env.JOB_AGENT_V2_ROOT;else process.env.JOB_AGENT_V2_ROOT=previous;
+  fs.rmSync(root,{recursive:true,force:true});delete require.cache[statePath];
+ }
+});

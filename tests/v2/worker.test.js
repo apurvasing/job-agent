@@ -42,6 +42,16 @@ test('V2 worker persists per-step checkpoints without a submitted flag',()=>{
 
 test('V2 worker can resume an existing LinkedIn application',()=>{
  assert.match(worker,/Continue application\|Resume application/);
+ assert.match(runner,/selectMatchingJobPage\(context,job\.jobId\)/);
+ assert.match(runner,/if\(!reusedPage\)\{\s*await page\.goto/);
+ assert.match(runner,/if\(!reusedPage&&!page\.isClosed\(\)\)await page\.close/);
+});
+
+test('V2 reuses matching upload proof and pauses safely when a modal closes with a checkpoint',()=>{
+ assert.match(worker,/if\(resumeProofValid\(\)\)\{\s*\/\/ Reuse the job-bound upload proof/);
+ assert.match(worker,/const resumeEvidence=await linkedinUI\.resumeUploadStep\(r\)/);
+ assert.match(worker,/if\(!current\.root\)\{result\.reason='Modal closed unexpectedly';break;\}/);
+ assert.match(runner,/state\.updateStatus\(job\.jobId,hasCheckpoint\?'PAUSED':'NEEDS_INPUT'/);
 });
 
 test('V2 worker refuses mismatched or submitted checkpoints',()=>{

@@ -181,6 +181,12 @@ async function selectionSatisfied(root,field){
  return locator.evaluate(e=>e.tagName==='SELECT'?e.selectedIndex>=0&&!!e.value&&
   !/^(select|choose|please select)(\s|$)/i.test(e.options[e.selectedIndex]?.text||''):!!e.checked).catch(()=>false);
 }
+async function resumeUploadStep(root){
+ const text=await root.innerText().catch(()=>''),prompt=/select or upload a resume|upload\s+(?:your\s+)?resume/i.test(text);
+ const fileInputs=await root.locator('input[type="file"]').count().catch(()=>0);
+ const uploadButtons=await root.getByRole('button',{name:/^(?:Upload|Select) resume$/i}).count().catch(()=>0);
+ return {active:prompt&&(fileInputs>0||uploadButtons>0),prompt,fileInputs,uploadButtons};
+}
 async function fillVerifiedTextField(page,root,field,value,{typingDelayMs=110,timeoutMs=16000,pauseMs=550}={}){
  const locator=fieldLocator(root,field.i);if(await locator.count()!==1)return {status:'not-unique'};
  await locator.click({timeout:4000});await locator.pressSequentially(String(value),{delay:typingDelayMs,timeout:timeoutMs});
@@ -189,7 +195,7 @@ async function fillVerifiedTextField(page,root,field,value,{typingDelayMs=110,ti
  const normalize=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
  return normalize(actual)===normalize(value)?{status:'verified',value:actual}:{status:'not-retained',value:actual};
 }
-async function uploadResumeAndVerify(page,root,pdf,expectedSize){
+async function uploadResumeAndVerify(page,root,pdf,expectedSize,options={}){
  const path=require('node:path'),filename=path.basename(pdf);let chosen=false,chosenInput=null;
  try{
   const inputs=root.locator('input[type="file"]'),uploadButtons=root.getByRole('button',{name:/^Upload resume$/i});
@@ -200,8 +206,36 @@ async function uploadResumeAndVerify(page,root,pdf,expectedSize){
    else return {status:'unverified',reason:'Upload resume did not open a file chooser'};
   }else return {status:'unverified',reason:'Resume input/button not unique'};
   if(!chosen)return {status:'unverified',reason:'Resume selection did not occur'};
-  await page.waitForTimeout(1500);const afterText=await root.innerText();
   const expected={name:filename,size:expectedSize};
+  if(options.waitForCompletion){
+   const timeoutMs=Math.max(1000,Number(options.timeoutMs)||15000);
+   const pollIntervalMs=Math.max(100,Number(options.pollIntervalMs)||500);
+   const stableForMs=Math.max(250,Number(options.stableForMs)||1500);
+   const deadline=Date.now()+timeoutMs;let stableSince=null,lastSnapshot=null;
+   while(Date.now()<=deadline){
+    const snapshot=await root.evaluate((el,want)=>{
+     const text=String(el.innerText||'').replace(/\s+/g,' ').trim();
+     const inputs=[...el.querySelectorAll('input[type="file"]')];
+     const selected=inputs.some(input=>[...(input.files||[])].some(file=>file.name===want.name&&file.size===want.size));
+     const input=inputs.find(item=>item.files?.length);
+     const uploadContainer=input?.closest('[class*="upload"],[data-test*="upload"],[data-test*="resume"]')||
+      input?.parentElement?.parentElement||el;
+     const busy=!!uploadContainer?.querySelector('[role="progressbar"],progress,[aria-busy="true"]')||
+      /\b(uploading|processing upload|scanning file)\b/i.test(uploadContainer?.innerText||'');
+     const failed=/\b(upload failed|failed to upload|could(?:n.t| not) upload|file type.{0,20}not supported|file is too large)\b/i.test(text);
+     return {selected,fileVisible:text.includes(want.name),busy,failed};
+    },expected).catch(()=>({selected:false,fileVisible:false,busy:true,failed:false}));
+    lastSnapshot=snapshot;
+    if(snapshot.failed)return {status:'failed',reason:'LinkedIn reported a resume upload error'};
+    if(snapshot.selected&&snapshot.fileVisible&&!snapshot.busy){
+     if(stableSince===null)stableSince=Date.now();
+     if(Date.now()-stableSince>=stableForMs)return {status:'verified',filename,size:expectedSize};
+    }else stableSince=null;
+    await page.waitForTimeout(pollIntervalMs);
+   }
+   return {status:'unverified',reason:lastSnapshot?.busy?'resume upload remained in progress':'resume upload confirmation did not stabilize'};
+  }
+  await page.waitForTimeout(1500);const afterText=await root.innerText();
   const domSelected=await page.locator('input[type="file"]').evaluateAll((els,want)=>els.some(e=>[...(e.files||[])].some(f=>f.name===want.name&&f.size===want.size)),expected).catch(()=>false);
   const handleSelected=chosenInput?await chosenInput.evaluate((e,want)=>[...(e.files||[])].some(f=>f.name===want.name&&f.size===want.size),expected).catch(()=>false):false;
   const fileVisible=afterText.includes(filename),selected=domSelected||handleSelected;
@@ -218,4 +252,4 @@ async function intermediateAction(root){
 
 module.exports={inspectLinkedInModalDocument,scanModal,modal,fields,fieldsFromElement,fieldLocator,stepSignature,
  humanHandoff,readSelectState,placeholderOption,selectUniqueOption,selectionSatisfied,fillVerifiedTextField,
- uploadResumeAndVerify,intermediateAction};
+ resumeUploadStep,uploadResumeAndVerify,intermediateAction};

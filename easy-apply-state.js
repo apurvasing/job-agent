@@ -200,6 +200,55 @@ function grantOnePreparationRetry(jobId, expectedCompany){
   }
   return job;
 }
+function restoreVerifiedJobDescription(jobId,options={}){
+  const id=String(jobId||'');
+  if(!/^\d{6,20}$/.test(id))throw new Error('A LinkedIn numeric job ID is required.');
+  const queue=loadQueue(),job=queue.jobs.find(item=>item.jobId===id);
+  if(!job)throw new Error('Job is not present in the V2 queue.');
+  if(job.status!=='NEEDS_INPUT'||job.details!=='Full verified job description is missing.')
+    throw new Error('Description restoration is limited to jobs blocked by the missing full verified job description.');
+  if(job.submitted===true||job.status==='SUBMITTED'||job.identityChanged===true||
+    job.saved!==true||job.easyApply!==true||job.expired===true||job.alreadyApplied===true)
+    throw new Error('Job is not eligible for safe description restoration.');
+  const mirrorPath=path.join(ROOT,'jobs',id,'job.json');
+  const mirror=readJson(mirrorPath,null);
+  if(!mirror||mirror.jobId!==id||mirror.title!==job.title||mirror.company!==job.company||
+    mirror.status!==job.status||mirror.fingerprint!==job.fingerprint||mirror.saved!==job.saved||
+    mirror.easyApply!==job.easyApply||mirror.expired!==job.expired||mirror.alreadyApplied!==job.alreadyApplied||
+    mirror.submitted!==job.submitted||mirror.identityChanged===true)
+    throw new Error('Queue and job record identities disagree; refusing description restoration.');
+  const checkpointPath=path.join(ROOT,'jobs',id,'worker-state.json');
+  if(fs.existsSync(checkpointPath)){
+    const checkpoint=readJson(checkpointPath,null)?.applicationCheckpoint;
+    if(checkpoint&&(String(checkpoint.jobId)!==id||checkpoint.submitted===true||checkpoint.finalReviewReached===true))
+      throw new Error('Existing worker checkpoint is not eligible for description restoration.');
+  }
+  const {resolveVerifiedJobDescription}=require('./v2-job-description');
+  const resolved=resolveVerifiedJobDescription(job,options.repoRoot||__dirname,{inspectPdfFn:options.inspectPdfFn});
+  if(resolved.source!=='current_job.json')throw new Error('Queue already contains a verified description; restoration is unnecessary.');
+  if(mirror.jobDescription&&mirror.jobDescription!==resolved.jobDescription)
+    throw new Error('Mirrored job record contains a different description; refusing restoration.');
+  const updated={...job,jobDescription:resolved.jobDescription,
+    capturedAt:job.capturedAt||resolved.manifest.capturedAt,
+    descriptionLength:job.descriptionLength||resolved.jobDescription.length,
+    status:'READY_FOR_REVIEW',
+    details:'Restored verified job description from matching audited CV manifest; manual review required.'};
+  updated.updatedAt=new Date().toISOString();
+  const previousQueue=fs.readFileSync(QUEUE,'utf8'),previousMirror=fs.readFileSync(mirrorPath,'utf8');
+  try{
+    atomicWrite(mirrorPath,updated);
+    const index=queue.jobs.findIndex(item=>item.jobId===id);
+    queue.jobs[index]=updated;
+    saveQueue(queue);
+    appendAudit('restore-verified-job-description',updated,
+      {note:'Restored missing queue description from identity-matched CV manifest after audit and PDF QA.'});
+  }catch(error){
+    try{fs.writeFileSync(mirrorPath,previousMirror,{mode:0o600});}catch{}
+    try{fs.writeFileSync(QUEUE,previousQueue,{mode:0o600});}catch{}
+    throw error;
+  }
+  return {...updated,descriptionSource:resolved.source,pdfQA:resolved.evidence.pdfQA};
+}
 function retryJob(jobId){
   const queue=loadQueue();
   const job=queue.jobs.find(item=>item.jobId===String(jobId));
@@ -233,6 +282,15 @@ function resumeJob(jobId){
     throw new Error('No matching, safe application checkpoint exists; use --prepare instead.');
   if(cp.finalReviewReached===true)
     throw new Error('This job is already at final review. Inspect it and submit manually; do not resume automation.');
+  const upload=worker.linkedinResumeUpload;
+  if(upload){
+    const resumePdf=cp.resumePdf||worker.resumePath;
+    let actualSize=0;
+    try{actualSize=fs.statSync(upload.pdf).size;}catch{}
+    if(upload.verified!==true||String(upload.jobId)!==String(job.jobId)||!resumePdf||
+      upload.pdf!==resumePdf||Number(upload.size)!==Number(cp.resumePdfSize)||actualSize!==Number(upload.size))
+      throw new Error('Existing resume upload proof does not match the verified job checkpoint; refusing to resume.');
+  }
   job.status='READY_FOR_REVIEW';
   job.details='Manually resumed from verified application checkpoint; final submission remains manual.';
   job.updatedAt=new Date().toISOString();
@@ -277,4 +335,4 @@ function summary(){
   for(const job of queue.jobs) counts[job.status]=(counts[job.status]||0)+1;
   return {root:ROOT,total:queue.jobs.length,counts,jobs:queue.jobs};
 }
-module.exports={ROOT,STATUSES,loadQueue,saveQueue,upsertSavedJobs,updateStatus,recoverIdentityChanges,grantOnePreparationRetry,retryJob,resumeJob,auditEvents,summary};
+module.exports={ROOT,STATUSES,loadQueue,saveQueue,upsertSavedJobs,updateStatus,recoverIdentityChanges,grantOnePreparationRetry,restoreVerifiedJobDescription,retryJob,resumeJob,auditEvents,summary};

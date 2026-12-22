@@ -238,13 +238,21 @@ async function run(page,base,identity,state,save,prepareForJob){
   }
   let upload='not-verified';
   const text=await r.innerText();
-  const resumeStep=/select or upload a resume|upload resume/i.test(text);
+  const resumeEvidence=await linkedinUI.resumeUploadStep(r);
+  const resumeStep=resumeEvidence.active;
   if(resumeStep){
-   const proof=await linkedinUI.uploadResumeAndVerify(page,r,prepared.pdf,expectedResumeSize);
-   upload=proof.status==='verified'?'verified':proof.status==='failed'?'failed: '+proof.reason:proof.reason;
-   if(proof.status==='verified'){
-    state.linkedinResumeUpload={jobId:identity.marker,pdf:prepared.pdf,size:expectedResumeSize,
-     verified:true,uploadedAt:new Date().toISOString()};save();
+   if(resumeProofValid()){
+    // Reuse the job-bound upload proof already persisted by an earlier step;
+    // re-selecting the file here can disrupt LinkedIn's in-flight upload UI.
+    upload='verified';
+   }else{
+    const proof=await linkedinUI.uploadResumeAndVerify(page,r,prepared.pdf,expectedResumeSize,
+     {waitForCompletion:true,timeoutMs:15000,pollIntervalMs:500,stableForMs:1500});
+    upload=proof.status==='verified'?'verified':proof.status==='failed'?'failed: '+proof.reason:proof.reason;
+    if(proof.status==='verified'){
+     state.linkedinResumeUpload={jobId:identity.marker,pdf:prepared.pdf,size:expectedResumeSize,
+      verified:true,uploadedAt:new Date().toISOString()};save();
+    }
    }
   }else upload='not-on-resume-step';
   // Native LinkedIn selects are often prepopulated, or use a placeholder

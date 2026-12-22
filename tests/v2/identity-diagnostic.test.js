@@ -36,6 +36,24 @@ test('identity diagnostic is a separate read-only CLI path',()=>{
  assert.match(diagnostic,/page\.close\(\)/);
 });
 
+test('resume page selection reuses a unique matching LinkedIn job tab and fails closed on ambiguous tabs',async()=>{
+ const page=id=>({url:()=>`https://www.linkedin.com/jobs/view/${id}/`,isClosed:()=>false});
+ const target=page('4492573387'),other=page('4461328533');
+ const unique=await runner.selectMatchingJobPage({pages:()=>[other,target]},'4492573387');
+ assert.equal(unique.page,target);assert.equal(unique.reused,true);assert.equal(unique.reason,null);
+ const none=await runner.selectMatchingJobPage({pages:()=>[other]},'4492573387');
+ assert.equal(none.page,null);assert.equal(none.reused,false);
+ const duplicate=page('4492573387');
+ const selected=await runner.selectMatchingJobPage({pages:()=>[target,duplicate]},'4492573387',{
+  scanModalFn:async candidate=>({root:candidate===duplicate?{}:null})
+ });
+ assert.equal(selected.page,duplicate,'one verified open application tab is preferred');
+ const ambiguous=await runner.selectMatchingJobPage({pages:()=>[target,duplicate]},'4492573387',{
+  scanModalFn:async()=>({root:null})
+ });
+ assert.equal(ambiguous.page,null);assert.match(ambiguous.reason,/Multiple open tabs/);
+});
+
 
 test('identity candidate selection prefers visible job-specific DOM evidence over metadata',()=>{
  const selected=runner.selectIdentityCandidate([
@@ -144,6 +162,24 @@ test('document title suffix verifies the saved employer and is removed before ex
   documentTitle:'Product Manager - AI / B2B SaaS/Martech | Modlix',company:''});
  assert.deepEqual(checks.title,{saved:saved.title,live:saved.title,rawLive:'Product Manager - AI / B2B SaaS/Martech | Modlix',pass:true});
  assert.deepEqual(checks.employer,{saved:'Modlix',live:'Modlix',source:'document.title suffix',pass:true});
+});
+
+test('document title suffix supports a recognized legal employer suffix while keeping title exact',()=>{
+ const checks=runner.compareJobIdentity(
+  {jobId:'4461328533',title:'Staff Product Manager',company:'Xometry, Inc.'},
+  {url:'https://www.linkedin.com/jobs/view/4461328533/',title:'Staff Product Manager | Xometry',
+   documentTitle:'Staff Product Manager | Xometry',company:'',companySource:null}
+ );
+ assert.deepEqual(checks.jobId,{saved:'4461328533',live:'4461328533',pass:true});
+ assert.deepEqual(checks.title,{saved:'Staff Product Manager',live:'Staff Product Manager',
+  rawLive:'Staff Product Manager | Xometry',pass:true});
+ assert.deepEqual(checks.employer,{saved:'Xometry, Inc.',live:'Xometry',source:'document.title suffix',pass:true});
+ const wrongTitle=runner.compareJobIdentity(
+  {jobId:'4461328533',title:'Senior Product Manager',company:'Xometry, Inc.'},
+  {url:'https://www.linkedin.com/jobs/view/4461328533/',title:'Staff Product Manager | Xometry',
+   documentTitle:'Staff Product Manager | Xometry',company:''}
+ );
+ assert.equal(wrongTitle.title.pass,false,'verified employer suffix must not loosen exact title comparison');
 });
 
 test('document title suffix parser strips LinkedIn branding before employer extraction',()=>{

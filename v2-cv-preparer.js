@@ -9,6 +9,33 @@ const CV_PIPELINE_VERSION = '2026-12-15-orange-master-v4';
 const PIPELINE = ['tailor-cv.js','audit-cv.js','validate-cv.js','generate-cv.js'];
 const CV_WORKSPACE_DEPENDENCIES = ['v2-cv-integrity.js'];
 const safe = value => String(value||'').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_+|_+$/g,'');
+const normalizeCompanyIdentity=value=>String(value||'').replace(/\s+/g,' ').trim().toLowerCase()
+  .replace(/[.,]/g,' ').replace(/\b(incorporated|inc|llc|ltd|limited|corp|corporation|company|co)\b/g,' ')
+  .replace(/\s+/g,' ').trim();
+function currentMasterHash(repoRoot){
+ return crypto.createHash('sha256').update(fs.readFileSync(path.join(repoRoot,'master_cv.txt')))
+  .update(fs.readFileSync(path.join(repoRoot,'profile.json'))).digest('hex');
+}
+function verifyExistingIsolatedCV(repoRoot,job,{inspectPdfFn=inspectPdf}={}){
+ const work=path.join(repoRoot,'application_sessions','easy_apply_v2','jobs',String(job?.jobId||''),'cv');
+ let manifest,audit;
+ try{
+  manifest=JSON.parse(fs.readFileSync(path.join(work,'current_job.json'),'utf8'));
+  audit=JSON.parse(fs.readFileSync(path.join(work,'cv_audit.json'),'utf8'));
+ }catch{return {valid:false,reason:'CV manifest or audit is missing or invalid.'};}
+ const same=manifest.jobId===String(job?.jobId||'')&&manifest.title===job?.title&&
+  normalizeCompanyIdentity(manifest.company)===normalizeCompanyIdentity(job?.company)&&
+  manifest.description===job?.jobDescription&&manifest.cvPipelineVersion===CV_PIPELINE_VERSION&&
+  manifest.masterHash===currentMasterHash(repoRoot)&&manifest.submitted!==true;
+ if(!same)return {valid:false,reason:'CV manifest does not match the verified job identity, description, or current CV inputs.'};
+ if(audit.status!=='PASS'||(audit.unsupportedClaims||[]).length)
+  return {valid:false,reason:'CV factual audit did not pass.'};
+ const pdf=path.join(work,'CV',safe(manifest.company),safe(manifest.title),'Apurva_Singh_CV.pdf');
+ if(!fs.existsSync(path.join(work,'tailored_cv.json'))||!fs.existsSync(pdf))
+  return {valid:false,reason:'Audited tailored CV or generated PDF is missing.'};
+ try{return {valid:true,work,pdf,manifest,audit,pdfQA:inspectPdfFn(pdf)};}
+ catch(error){return {valid:false,reason:'PDF quality check failed: '+String(error.message||error).slice(0,220)};}
+}
 
 function copyWorkspaceFiles(repoRoot,work){
   const missing=CV_WORKSPACE_DEPENDENCIES.filter(name=>!fs.existsSync(path.join(repoRoot,name)));
@@ -28,22 +55,19 @@ function prepareIsolatedCV(repoRoot, job) {
   const manifestPath=path.join(work,'current_job.json');
   let previous=null;
   if(fs.existsSync(manifestPath)) { try { previous=JSON.parse(fs.readFileSync(manifestPath,'utf8')); } catch {} }
-  const masterHash = crypto.createHash('sha256')
-    .update(fs.readFileSync(path.join(repoRoot,'master_cv.txt')))
-    .update(fs.readFileSync(path.join(repoRoot,'profile.json')))
-    .digest('hex');
+  const masterHash = currentMasterHash(repoRoot);
   const same=previous && previous.jobId===String(job.jobId) && previous.title===job.title &&
-    previous.company===job.company && previous.description===job.jobDescription &&
+    normalizeCompanyIdentity(previous.company)===normalizeCompanyIdentity(job.company) && previous.description===job.jobDescription &&
     previous.cvPipelineVersion===CV_PIPELINE_VERSION && previous.masterHash===masterHash;
   copyWorkspaceFiles(repoRoot,work);
   if(!same) fs.writeFileSync(manifestPath,JSON.stringify({jobId:String(job.jobId),company:job.company,
     title:job.title,description:job.jobDescription,sourceUrl:job.sourceUrl,capturedAt:job.capturedAt,
     cvPipelineVersion:CV_PIPELINE_VERSION,masterHash,submitted:false},null,2)+'\n',{mode:0o600});
   const cvFile=path.join(work,'tailored_cv.json'), auditFile=path.join(work,'cv_audit.json');
-  const pdf=path.join(work,'CV',safe(job.company),safe(job.title),'Apurva_Singh_CV.pdf');
+  const pdf=path.join(work,'CV',safe(same?previous.company:job.company),safe(job.title),'Apurva_Singh_CV.pdf');
   if(same && [cvFile,auditFile,pdf].every(f=>fs.existsSync(f))) {
-    const audit=JSON.parse(fs.readFileSync(auditFile,'utf8'));
-    if(audit.status==='PASS' && !(audit.unsupportedClaims||[]).length) return {work,pdf,reused:true,pdfQA:inspectPdf(pdf)};
+    const existing=verifyExistingIsolatedCV(repoRoot,job);
+    if(existing.valid)return {work,pdf:existing.pdf,reused:true,pdfQA:existing.pdfQA};
   }
   const env={...process.env,NODE_PATH:path.join(repoRoot,'node_modules')};
   for(const script of PIPELINE) {
@@ -57,4 +81,4 @@ function prepareIsolatedCV(repoRoot, job) {
   const pdfQA=inspectPdf(pdf);
   return {work,pdf,reused:false,pdfQA};
 }
-module.exports={prepareIsolatedCV,copyWorkspaceFiles,CV_WORKSPACE_DEPENDENCIES};
+module.exports={prepareIsolatedCV,copyWorkspaceFiles,CV_WORKSPACE_DEPENDENCIES,verifyExistingIsolatedCV,CV_PIPELINE_VERSION,normalizeCompanyIdentity};
