@@ -119,12 +119,12 @@ async function run(page,base,identity,state,save){
  let profile={};
  if(fs.existsSync(profilePath)){try{profile=JSON.parse(fs.readFileSync(profilePath,'utf8')).personal||{};}catch{}}
  const person={
-  'linkedin':profile.linkedin||'[REDACTED_LINKEDIN_URL]',
-  'linkedin profile':profile.linkedin||'[REDACTED_LINKEDIN_URL]',
-  'linkedin url':profile.linkedin||'[REDACTED_LINKEDIN_URL]',
-  'linkedin profile url':profile.linkedin||'[REDACTED_LINKEDIN_URL]',
-  'current location':profile.city||profile.location||'[REDACTED_CITY]',
-  'how many years of product management experience do you have': '11',
+  'linkedin':profile.linkedin,
+  'linkedin profile':profile.linkedin,
+  'linkedin url':profile.linkedin,
+  'linkedin profile url':profile.linkedin,
+  'current location':profile.city || profile.location,
+  'how many years of product management experience do you have': profile.productManagementYears,
   email:profile.email, 'email address':profile.email,
   'phone number':profile.phone, 'mobile phone number':profile.phone,'mobile phone':profile.phone,
   'first name':String(profile.fullName||'').split(' ')[0],
@@ -134,37 +134,15 @@ async function run(page,base,identity,state,save){
  // Match only unambiguous field labels; units determine numeric representation.
  function verifiedScreeningValue(label,type){
   const l=norm(label);
-  const numeric=type==='number'||/(\bnumber\b|\bdays\b|\blpa\b|\blakhs?\b|\binr\b|\bannual\b)/i.test(label);
-  // Common employer shorthand in LinkedIn screening forms.
-  // Only use confirmed facts for explicit short labels.
-  if(/^(?:your\s+)?(?:notice|notice period)\??$/.test(l))
-   return type==='number'?'0':'0';
-  if(/^(?:your\s+)?ectc\??$/.test(l))
-   return '[REDACTED_COMPENSATION]';
-  if(/^(?:your\s+)?ctc\??$/.test(l))
-   return '5857000';
+  const numeric=type==='number'||/(\bnumber\b|\bdays\b)/i.test(label);
+
   if(/notice period|days? (?:of )?notice|how soon can you join|joining availability|availability to join/i.test(l)){
-   if(/how soon can you join/i.test(l) && !numeric)return 'Immediate';
-   return numeric?'0':'Immediate Joiner';
+    if(/how soon can you join/i.test(l) && !numeric)return 'Immediate';
+    return numeric?'0':'Immediate Joiner';
   }
-  if(/\b(current|present|existing)\b/.test(l)&&/\b(ctc|compensation|salary|package|pay)\b/.test(l)){
-   if(/\bfixed\b/.test(l)){
-    if(/\b(inr|rupees)\b|₹/.test(label)&&!/lpa|lakh/i.test(l))return '[REDACTED_COMPENSATION]';
-    return /lpa|lakh/i.test(l)?'55':null;
-   }
-   if(/\bvariable\b/.test(l)){
-    if(/\b(inr|rupees)\b|₹/.test(label)&&!/lpa|lakh/i.test(l))return '[REDACTED_COMPENSATION]';
-    return /lpa|lakh/i.test(l)?'2.57':null;
-   }
-   if(/\b(inr|rupees)\b|₹/.test(label)&&!/lpa|lakh/i.test(l))return '5857000';
-   if(/lpa|lakh/.test(l))return '[REDACTED_COMPENSATION]';
-   return '5857000';
-  }
-  if(/\b(expected|desired)\b/.test(l)&&/\b(ctc|compensation|salary|package)\b/.test(l))
-   return /lpa|lakh/.test(l)?'65':'[REDACTED_COMPENSATION]';
   return null;
- }
- // Never auto-answer screening questions/EEO questions from an inferred value.
+}
+// Never auto-answer screening questions/EEO questions from an inferred value.
  let handoffs=0;
  for(let step=0;step<8;step++){
   const current=await modal(page);

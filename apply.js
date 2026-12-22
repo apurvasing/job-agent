@@ -467,7 +467,7 @@ async function uploadTailoredResume(page, isApplicationControl) {
           "City*",
           "Current city*"
         ],
-        value: "[REDACTED_CITY]"
+        value: profile.personal.city || profile.personal.location || ""
       }
     ];
 
