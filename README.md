@@ -1,5 +1,9 @@
 # NOVA — AI-Powered Job Search & Application Assistant
 
+**Created by Apurva Singh**  
+Product Management · AI Automation · Browser Workflows
+
+
 **Discover better-fit roles. Match your experience to job requirements. Tailor your CV. Prepare applications at scale—with the candidate in control.**
 
 NOVA is a personal job-search automation platform built with Node.js, Playwright and OpenAI. It brings job discovery, profile-based matching, job saving, ATS-oriented CV tailoring and multi-job LinkedIn Easy Apply preparation into one workflow.
